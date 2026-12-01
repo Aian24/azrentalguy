@@ -609,7 +609,7 @@ export default function BookingSection() {
                         ? "/images/jd-4044.webp"
                         : machine.id === "wt5c"
                         ? "/images/water-trailer.webp"
-                        : "/images/cat-ontrailer.webp"
+                        : "/images/load-trail-gooseneck.webp"
                     }
                     alt={machine.name}
                     className="w-14 h-14 object-contain rounded-xl bg-white border border-yellow-200 p-1 shrink-0"

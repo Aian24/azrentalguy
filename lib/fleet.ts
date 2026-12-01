@@ -262,8 +262,8 @@ export const FLEET: EquipmentItem[] = [
       { label: "Tow Vehicle Requirements", value: "Class 4/5 Truck with 20K+ Tow Rating & Electric Brake Controller" },
       { label: "Operating Allowance", value: "Unlimited Miles & Hours (Valley-Wide)" },
     ],
-    imageUrl: "/images/cat-ontrailer.webp",
-    images: ["/images/cat-ontrailer.webp"],
+    imageUrl: "/images/load-trail-gooseneck.webp",
+    images: ["/images/load-trail-gooseneck.webp", "/images/cat-ontrailer.webp"],
   },
 ];
 
@@ -293,7 +293,7 @@ export function saveStoredFleet(fleet: EquipmentItem[]): void {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(fleet),
-    }).catch(() => {});
+    }).catch(() => { });
   } catch (err) {
     console.error("Failed to save stored fleet:", err);
   }

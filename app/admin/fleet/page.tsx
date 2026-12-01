@@ -81,6 +81,11 @@ export default function FleetPricingPage() {
       images: ["/images/water-trailer.webp"],
       cover: "/images/water-trailer.webp",
     },
+    {
+      label: "Load Trail Trailer (2 Angles)",
+      images: ["/images/load-trail-gooseneck.webp", "/images/cat-ontrailer.webp"],
+      cover: "/images/load-trail-gooseneck.webp",
+    },
   ];
 
   // Drag and Drop & Multiple Images State

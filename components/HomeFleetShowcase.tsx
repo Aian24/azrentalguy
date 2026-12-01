@@ -196,7 +196,7 @@ export default function HomeFleetShowcase() {
                           <img
                             src={currentImgUrl}
                             alt={`${machine.name} photo`}
-                            className={`w-full h-full ${machine.id === "jd-4044m"
+                            className={`w-full h-full ${machine.id === "jd-4044m" || machine.id === "wt5c"
                               ? "object-contain p-3"
                               : "object-cover"
                               } group-hover/img:scale-105 transition-transform duration-300`}
@@ -446,7 +446,7 @@ export default function HomeFleetShowcase() {
                       src={images[activeLightboxIdx]}
                       alt={`${lightboxMachine.name} photo ${activeLightboxIdx + 1}`}
                       className={`max-h-full max-w-full rounded-xl shadow-2xl transition-all duration-200 ${
-                        lightboxMachine.id === "jd-4044m"
+                        lightboxMachine.id === "jd-4044m" || lightboxMachine.id === "wt5c"
                           ? "object-contain bg-white/5 p-4"
                           : "object-contain"
                       }`}

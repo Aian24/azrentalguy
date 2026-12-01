@@ -106,7 +106,7 @@ export default function EquipmentCatalog() {
       shortName: "Load Trail Trailer",
       subtitle: "26 ft overall length with hydraulic tilt deck. Tandem 10K axles with electric brakes.",
       category: "Heavy Trailer",
-      images: ["/images/cat-ontrailer.webp"],
+      images: ["/images/load-trail-gooseneck.webp", "/images/cat-ontrailer.webp"],
       keySpecs: [
         { label: "Coupler", val: "2-5/16\" Gooseneck (30K Rated)" },
         { label: "Axles & GVWR", val: "Tandem 10K (20,000 lbs)" },
@@ -225,7 +225,10 @@ export default function EquipmentCatalog() {
                   <img
                     src={activeImgUrl}
                     alt={currentMachine.name}
-                    className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                    className={`w-full h-full ${currentMachine.id === "jd-4044m" || currentMachine.id === "wt5c"
+                      ? "object-contain bg-white p-4"
+                      : "object-cover object-center"
+                    } transition-transform duration-500 group-hover:scale-105`}
                   />
 
                   {/* SOLID BADGES (RED & YELLOW ACCENTS) */}
