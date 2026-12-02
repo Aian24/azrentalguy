@@ -145,6 +145,7 @@ export async function initializeDatabase(): Promise<boolean> {
         companyName VARCHAR(255) NULL,
         phone VARCHAR(64) NOT NULL,
         email VARCHAR(255) NULL,
+        equipmentId VARCHAR(64) NULL DEFAULT 'cat-259d3',
         equipmentName VARCHAR(255) NOT NULL,
         jobsiteAddress VARCHAR(255) NOT NULL,
         quotedAmount DECIMAL(10,2) NOT NULL,
@@ -152,6 +153,7 @@ export async function initializeDatabase(): Promise<boolean> {
         priority VARCHAR(64) NOT NULL DEFAULT 'normal',
         startDate VARCHAR(32) NULL,
         endDate VARCHAR(32) NULL,
+        notes TEXT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -195,7 +197,65 @@ export async function initializeDatabase(): Promise<boolean> {
         damageWaiverRate DECIMAL(6,4) NOT NULL DEFAULT 0.1000,
         deliveryFee DECIMAL(10,2) NOT NULL DEFAULT 150.00,
         securityDeposit DECIMAL(10,2) NOT NULL DEFAULT 500.00,
-        pin VARCHAR(64) NOT NULL DEFAULT '1984',
+        pin VARCHAR(64) NOT NULL DEFAULT 'azrentaladmin',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Yard Returns, Hour-Meter & Maintenance Inspections Table
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS inspection_returns (
+        id VARCHAR(64) PRIMARY KEY,
+        bookingId VARCHAR(64) NULL,
+        equipmentId VARCHAR(64) NOT NULL,
+        equipmentName VARCHAR(255) NOT NULL,
+        customerName VARCHAR(255) NULL,
+        recordType VARCHAR(32) NOT NULL DEFAULT 'return',
+        returnDate VARCHAR(32) NOT NULL,
+        hoursOut DECIMAL(8,1) NOT NULL DEFAULT 0.0,
+        hoursIn DECIMAL(8,1) NOT NULL DEFAULT 0.0,
+        includedHoursAllowed DECIMAL(8,1) NOT NULL DEFAULT 8.0,
+        overtimeHours DECIMAL(8,1) NOT NULL DEFAULT 0.0,
+        overtimeFee DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        fuelFull BOOLEAN NOT NULL DEFAULT TRUE,
+        cleanedOk BOOLEAN NOT NULL DEFAULT TRUE,
+        extraCharges DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        depositRefunded BOOLEAN NOT NULL DEFAULT TRUE,
+        notes TEXT NULL,
+        inspectorName VARCHAR(128) NULL DEFAULT 'Yard Staff',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Customer & Contractor Profiles Metadata Table
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS customer_profiles (
+        phoneKey VARCHAR(64) PRIMARY KEY,
+        customerName VARCHAR(255) NOT NULL,
+        companyName VARCHAR(255) NULL,
+        phone VARCHAR(64) NOT NULL,
+        email VARCHAR(255) NULL,
+        primaryAddress VARCHAR(255) NULL,
+        coiVerified BOOLEAN NOT NULL DEFAULT FALSE,
+        vipContractor BOOLEAN NOT NULL DEFAULT FALSE,
+        notes TEXT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Invoices, Payments & $500 Security Deposit Tracking Table
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS billing_records (
+        bookingId VARCHAR(64) PRIMARY KEY,
+        paymentStatus VARCHAR(64) NOT NULL DEFAULT 'deposit_held',
+        paymentMethod VARCHAR(64) NOT NULL DEFAULT 'Pre-Auth Hold',
+        depositAmount DECIMAL(10,2) NOT NULL DEFAULT 500.00,
+        depositStatus VARCHAR(64) NOT NULL DEFAULT 'held',
+        overtimeCharges DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        extraCharges DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        amountPaid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        receiptNumber VARCHAR(64) NULL,
+        notes TEXT NULL,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);

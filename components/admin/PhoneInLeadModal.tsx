@@ -1,24 +1,46 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { X, Phone, User, MapPin, Calendar, DollarSign, Check, AlertCircle, Plus } from "lucide-react";
 import { FLEET, COMPANY_INFO } from "@/lib/fleet";
-import { PipelineLead } from "@/lib/admin-data";
+import { PipelineLead, getPhoenixDateStr } from "@/lib/admin-data";
 
 interface PhoneInLeadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onLeadCreated?: (lead: PipelineLead) => void;
+  initialCustomer?: {
+    customerName?: string;
+    companyName?: string;
+    phone?: string;
+    email?: string;
+    jobsiteAddress?: string;
+  } | null;
 }
 
-export default function PhoneInLeadModal({ isOpen, onClose, onLeadCreated }: PhoneInLeadModalProps) {
+export default function PhoneInLeadModal({
+  isOpen,
+  onClose,
+  onLeadCreated,
+  initialCustomer,
+}: PhoneInLeadModalProps) {
   const [customerName, setCustomerName] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [jobsiteAddress, setJobsiteAddress] = useState("");
+
+  useEffect(() => {
+    if (isOpen && initialCustomer) {
+      setCustomerName(initialCustomer.customerName || "");
+      setCompanyName(initialCustomer.companyName || "");
+      setPhone(initialCustomer.phone || "");
+      setEmail(initialCustomer.email || "");
+      setJobsiteAddress(initialCustomer.jobsiteAddress || "");
+    }
+  }, [isOpen, initialCustomer]);
   const [equipmentId, setEquipmentId] = useState(FLEET[0]?.id || "cat-259d3");
-  const [startDate, setStartDate] = useState(new Date().toISOString().split("T")[0]);
+  const [startDate, setStartDate] = useState(getPhoenixDateStr(0));
   const [durationDays, setDurationDays] = useState(3);
   const [needsDelivery, setNeedsDelivery] = useState(true);
   const [needsWaiver, setNeedsWaiver] = useState(true);

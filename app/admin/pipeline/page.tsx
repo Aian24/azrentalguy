@@ -19,10 +19,13 @@ import {
   Truck,
   ArrowRight,
   Download,
+  CalendarCheck,
+  Trash2,
 } from "lucide-react";
 import { INITIAL_LEADS, PipelineLead, isDemoData, purgeDemoStorage } from "@/lib/admin-data";
 import { FLEET } from "@/lib/fleet";
 import PhoneInLeadModal from "@/components/admin/PhoneInLeadModal";
+import { showConfirm } from "@/lib/swal";
 
 export default function LeadPipelinePage() {
   const [leads, setLeads] = useState<PipelineLead[]>(INITIAL_LEADS);
@@ -35,21 +38,39 @@ export default function LeadPipelinePage() {
   const [notification, setNotification] = useState<string | null>(null);
 
   useEffect(() => {
-    const loadLeads = () => {
+    const loadLeads = async () => {
       try {
         const stored = localStorage.getItem("az_admin_leads");
         if (stored) {
           const parsed = JSON.parse(stored);
           if (isDemoData(parsed)) {
             purgeDemoStorage();
-            setLeads([]);
-          } else {
-            setLeads(parsed);
           }
+        }
+      } catch {}
+
+      try {
+        const res = await fetch("/api/leads", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.leads && Array.isArray(data.leads)) {
+            setLeads(data.leads);
+            return;
+          }
+        }
+      } catch (err) {
+        console.error("Failed to fetch live leads from MariaDB:", err);
+      }
+
+      try {
+        const stored = localStorage.getItem("az_admin_leads");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          setLeads(isDemoData(parsed) ? INITIAL_LEADS : parsed);
         } else {
           setLeads(INITIAL_LEADS);
         }
-      } catch (err) {
+      } catch {
         setLeads(INITIAL_LEADS);
       }
     };
@@ -143,7 +164,8 @@ export default function LeadPipelinePage() {
     closed: { label: "Closed", bg: "bg-gray-200 border-gray-300", text: "text-gray-700" },
   };
 
-  const moveLead = (leadId: string, direction: "prev" | "next") => {
+  const moveLead = async (leadId: string, direction: "prev" | "next") => {
+    let targetStage: PipelineLead["stage"] | null = null;
     const updated = leads.map((lead) => {
       if (lead.id !== leadId) return lead;
       const currentIndex = stageOrder.indexOf(lead.stage);
@@ -152,22 +174,130 @@ export default function LeadPipelinePage() {
           ? Math.min(stageOrder.length - 1, currentIndex + 1)
           : Math.max(0, currentIndex - 1);
       const newStage = stageOrder[targetIndex];
+      targetStage = newStage;
       showNotification(`Moved "${lead.customerName}" to ${newStage.toUpperCase().replace("_", " ")}`);
       return { ...lead, stage: newStage };
     });
     saveLeads(updated);
+
+    if (targetStage) {
+      try {
+        await fetch("/api/leads", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: leadId, stage: targetStage }),
+        });
+        window.dispatchEvent(new Event("admin_data_updated"));
+      } catch (err) {
+        console.error("Failed to persist stage change:", err);
+      }
+    }
   };
 
-  const setLeadStage = (leadId: string, stage: PipelineLead["stage"]) => {
+  const setLeadStage = async (leadId: string, stage: PipelineLead["stage"]) => {
     const updated = leads.map((lead) => (lead.id === leadId ? { ...lead, stage } : lead));
     saveLeads(updated);
     showNotification(`Lead ${leadId} status set to ${stage.replace("_", " ").toUpperCase()}`);
+
+    try {
+      await fetch("/api/leads", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: leadId, stage }),
+      });
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch (err) {
+      console.error("Failed to persist stage update:", err);
+    }
   };
 
-  const handleLeadCreated = (newLead: PipelineLead) => {
+  const handleLeadCreated = async (newLead: PipelineLead) => {
     const updated = [newLead, ...leads];
     saveLeads(updated);
     showNotification(`New Phone-In Lead added for ${newLead.customerName}!`);
+
+    try {
+      await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newLead),
+      });
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch (err) {
+      console.error("Failed to persist new lead:", err);
+    }
+  };
+
+  const handleConvertToBooking = async (lead: PipelineLead) => {
+    const confirmRes = await showConfirm({
+      title: `Convert ${lead.customerName} to Booking?`,
+      text: `Create reservation hold & dispatch record for ${lead.equipmentName}?`,
+      icon: "question",
+      confirmButtonText: "Create Booking & Dispatch",
+      cancelButtonText: "Cancel",
+      confirmButtonColor: "#CA021E",
+    });
+
+    if (!confirmRes.isConfirmed) return;
+
+    const bookingId = `AZR-${Date.now().toString().slice(-6)}`;
+    try {
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: bookingId,
+          equipmentId: lead.equipmentId || "cat-259d3",
+          equipmentName: lead.equipmentName,
+          customerName: lead.customerName,
+          companyName: lead.companyName || "",
+          phone: lead.phone,
+          email: lead.email || "",
+          jobsiteAddress: lead.jobsiteAddress || "Phoenix, AZ",
+          startDate: lead.startDate || undefined,
+          endDate: lead.endDate || undefined,
+          totalAmount: lead.quotedAmount || 0,
+          notes: lead.notes || `Converted from Pipeline ${lead.id}`,
+          status: "reserved",
+          skipOverlapCheck: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Conversion failed");
+      }
+
+      await setLeadStage(lead.id, "reserved");
+      showNotification(`Converted ${lead.id} -> Booking & Dispatch #${bookingId}!`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch (err: any) {
+      showNotification(err?.message || "Failed to convert lead to booking");
+    }
+  };
+
+  const handleDeleteLead = async (lead: PipelineLead) => {
+    const confirmRes = await showConfirm({
+      title: `Delete Lead ${lead.id}?`,
+      text: `Remove ${lead.customerName} (${lead.equipmentName}) permanently from CRM Pipeline?`,
+      icon: "warning",
+      confirmButtonText: "Yes, Delete",
+      cancelButtonText: "Cancel",
+      confirmButtonColor: "#CA021E",
+    });
+    if (!confirmRes.isConfirmed) return;
+
+    const updated = leads.filter((l) => l.id !== lead.id);
+    saveLeads(updated);
+
+    try {
+      await fetch(`/api/leads?id=${encodeURIComponent(lead.id)}`, {
+        method: "DELETE",
+      });
+      showNotification(`Lead ${lead.id} deleted.`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch {
+      showNotification(`Deleted ${lead.id} locally.`);
+    }
   };
 
   // Filtered Leads
@@ -252,7 +382,7 @@ export default function LeadPipelinePage() {
         <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 flex-1">
           {/* SEARCH */}
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search contractor, company, phone..."
@@ -464,6 +594,14 @@ export default function LeadPipelinePage() {
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            onClick={() => handleConvertToBooking(lead)}
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Convert to Reservation & Dispatch"
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" />
+                            <span>Book</span>
+                          </button>
+                          <button
                             onClick={() => moveLead(lead.id, "prev")}
                             disabled={lead.stage === "inquired"}
                             className="p-1.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
@@ -478,6 +616,13 @@ export default function LeadPipelinePage() {
                             title="Advance to next stage"
                           >
                             <ChevronRight className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteLead(lead)}
+                            className="p-1.5 rounded border border-gray-300 text-gray-500 hover:bg-red-50 hover:text-red-700 hover:border-red-300 transition-colors cursor-pointer"
+                            title="Delete Lead"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -576,6 +721,13 @@ export default function LeadPipelinePage() {
                     </a>
                     <div className="flex items-center gap-1">
                       <button
+                        onClick={() => handleConvertToBooking(lead)}
+                        className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5" />
+                        <span>Book</span>
+                      </button>
+                      <button
                         onClick={() => moveLead(lead.id, "prev")}
                         disabled={lead.stage === "inquired"}
                         className="px-2 py-1 rounded border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-bold flex items-center gap-0.5 cursor-pointer"
@@ -590,6 +742,13 @@ export default function LeadPipelinePage() {
                       >
                         <span>Next</span>
                         <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteLead(lead)}
+                        className="p-1 rounded border border-gray-300 text-gray-500 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                        title="Delete Lead"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>

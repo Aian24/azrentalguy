@@ -8,15 +8,16 @@ import {
   X,
   RotateCcw,
 } from "lucide-react";
+import { getPhoenixDateStr, formatPhoenixShortDate } from "@/lib/admin-data";
 
 interface ModernDatePickerProps {
   value: string; // "YYYY-MM-DD" or ""
   onChange: (dateStr: string) => void;
   placeholder?: string;
-  highlightDates?: string[]; // e.g. ["2026-11-17", "2026-11-18", "2026-11-19", ...]
+  highlightDates?: string[];
   className?: string;
-  todayDate?: string; // defaults to "2026-11-19"
-  tomorrowDate?: string; // defaults to "2026-11-20"
+  todayDate?: string;
+  tomorrowDate?: string;
 }
 
 export default function ModernDatePicker({
@@ -25,16 +26,25 @@ export default function ModernDatePicker({
   placeholder = "Select specific date...",
   highlightDates = [],
   className = "",
-  todayDate = "2026-11-19",
-  tomorrowDate = "2026-11-20",
+  todayDate,
+  tomorrowDate,
 }: ModernDatePickerProps) {
+  const resolvedTodayDate = todayDate || getPhoenixDateStr(0);
+  const resolvedTomorrowDate = tomorrowDate || getPhoenixDateStr(1);
+  const resolvedYesterdayDate = (() => {
+    const [y, m, d] = resolvedTodayDate.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+  })();
+
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Initialize view year & month from value, or default to todayDate
-  const initialDate = value ? new Date(value + "T00:00:00") : new Date(todayDate + "T00:00:00");
-  const [viewYear, setViewYear] = useState(initialDate.getFullYear() || 2026);
-  const [viewMonth, setViewMonth] = useState(initialDate.getMonth() || 10); // 0-indexed (10 = November)
+  // Initialize view year & month from value, or default to resolvedTodayDate
+  const initialDate = value
+    ? new Date(value + "T00:00:00")
+    : new Date(resolvedTodayDate + "T00:00:00");
+  const [viewYear, setViewYear] = useState(initialDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
 
   // Sync view when value changes externally
   useEffect(() => {
@@ -121,14 +131,14 @@ export default function ModernDatePicker({
     const day = parseInt(parts[2], 10);
     const dateObj = new Date(year, month, day);
 
-    if (dateStr === todayDate) {
-      return `Today (Nov ${day})`;
+    if (dateStr === resolvedTodayDate) {
+      return `Today (${formatPhoenixShortDate(dateStr)})`;
     }
-    if (dateStr === tomorrowDate) {
-      return `Tomorrow (Nov ${day})`;
+    if (dateStr === resolvedTomorrowDate) {
+      return `Tomorrow (${formatPhoenixShortDate(dateStr)})`;
     }
-    if (dateStr === "2026-11-18") {
-      return `Yesterday (Nov ${day})`;
+    if (dateStr === resolvedYesterdayDate) {
+      return `Yesterday (${formatPhoenixShortDate(dateStr)})`;
     }
 
     return dateObj.toLocaleDateString("en-US", {
@@ -222,7 +232,7 @@ export default function ModernDatePicker({
               const currentIso = `${viewYear}-${formattedMonth}-${formattedDay}`;
 
               const isSelected = value === currentIso;
-              const isToday = currentIso === todayDate;
+              const isToday = currentIso === resolvedTodayDate;
               const hasHighlight = highlightDates.includes(currentIso);
 
               return (
@@ -262,7 +272,7 @@ export default function ModernDatePicker({
               <button
                 type="button"
                 onClick={() => {
-                  onChange(todayDate);
+                  onChange(resolvedTodayDate);
                   setIsOpen(false);
                 }}
                 className="px-2 py-1 bg-yellow-100 hover:bg-yellow-200 text-yellow-950 font-bold rounded transition-colors cursor-pointer"
@@ -272,7 +282,7 @@ export default function ModernDatePicker({
               <button
                 type="button"
                 onClick={() => {
-                  onChange(tomorrowDate);
+                  onChange(resolvedTomorrowDate);
                   setIsOpen(false);
                 }}
                 className="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded transition-colors cursor-pointer"

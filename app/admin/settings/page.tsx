@@ -44,16 +44,10 @@ export default function AdminSettingsPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
-  const handlePasswordChange = (e: React.FormEvent) => {
+  const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError(null);
     setPasswordSuccess(null);
-
-    const activePassword = getAdminPassword();
-    if (currentPassword !== activePassword) {
-      setPasswordError("Current password is incorrect. Please verify and try again.");
-      return;
-    }
 
     if (newPassword.length < 6) {
       setPasswordError("New password must be at least 6 characters long.");
@@ -63,6 +57,25 @@ export default function AdminSettingsPage() {
     if (newPassword !== confirmPassword) {
       setPasswordError("New password and confirmation do not match.");
       return;
+    }
+
+    try {
+      const res = await fetch("/api/auth", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPasswordError(data.error || "Current password is incorrect. Please verify and try again.");
+        return;
+      }
+    } catch {
+      const activePassword = getAdminPassword();
+      if (currentPassword !== activePassword) {
+        setPasswordError("Current password is incorrect. Please verify and try again.");
+        return;
+      }
     }
 
     setAdminPassword(newPassword);

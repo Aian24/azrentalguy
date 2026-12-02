@@ -20,7 +20,12 @@ import {
   X,
 } from "lucide-react";
 import { FLEET } from "@/lib/fleet";
-import { INITIAL_CALENDAR_BOOKINGS, CalendarBooking } from "@/lib/admin-data";
+import {
+  INITIAL_CALENDAR_BOOKINGS,
+  CalendarBooking,
+  getPhoenixDateStr,
+  formatPhoenixShortDate,
+} from "@/lib/admin-data";
 import PhoneInLeadModal from "@/components/admin/PhoneInLeadModal";
 
 export default function FleetCalendarPage() {
@@ -31,15 +36,16 @@ export default function FleetCalendarPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [dayOffset, setDayOffset] = useState(0);
 
   // Sync calendar bookings from live MariaDB database & localStorage
   useEffect(() => {
     const fetchBookings = async () => {
       try {
-        const res = await fetch("/api/bookings");
+        const res = await fetch("/api/bookings", { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
-          if (data.bookings && Array.isArray(data.bookings) && data.bookings.length > 0) {
+          if (data.bookings && Array.isArray(data.bookings)) {
             const mapped: CalendarBooking[] = data.bookings.map((b: any) => ({
               id: b.id,
               equipmentId: b.equipmentId,
@@ -73,25 +79,36 @@ export default function FleetCalendarPage() {
     return () => window.removeEventListener("admin_data_updated", fetchBookings);
   }, []);
 
-  const baseDate = new Date("2026-11-19T00:00:00");
-  const days: { dateStr: string; dayNum: number; dayName: string; isWeekend: boolean }[] = [];
+  const todayStr = getPhoenixDateStr(0);
+  const [baseY, baseM, baseD] = todayStr.split("-").map(Number);
+  const days: { dateStr: string; dayNum: number; dayName: string; isWeekend: boolean; isToday: boolean }[] = [];
 
   for (let i = 0; i < 14; i++) {
-    const d = new Date(baseDate);
-    d.setDate(baseDate.getDate() + i);
-    const dateStr = d.toISOString().split("T")[0];
-    const dayNum = d.getDate();
-    const dayName = d.toLocaleDateString("en-US", { weekday: "short" });
-    const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-    days.push({ dateStr, dayNum, dayName, isWeekend });
+    const d = new Date(Date.UTC(baseY, baseM - 1, baseD + dayOffset + i, 12, 0, 0));
+    const dateStr = d.toISOString().slice(0, 10);
+    const dayNum = d.getUTCDate();
+    const dayName = d.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" });
+    const isWeekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
+    days.push({ dateStr, dayNum, dayName, isWeekend, isToday: dateStr === todayStr });
   }
+
+  const rangeLabel = `${formatPhoenixShortDate(days[0].dateStr)} – ${formatPhoenixShortDate(days[days.length - 1].dateStr)}`;
 
   const filteredFleet = FLEET.filter((machine) => {
     if (activeCategory === "all") return true;
+    if (activeCategory === "loader") {
+      return machine.category === "Track Loader" || machine.category === "Skid Steer";
+    }
+    if (activeCategory === "tractor") {
+      return machine.category === "Utility Tractor";
+    }
+    if (activeCategory === "trailer") {
+      return machine.category === "Water Trailer" || machine.category === "Heavy Trailer";
+    }
     return machine.category === activeCategory;
   });
 
-  const totalDaysAcrossFleet = filteredFleet.length * 14;
+  const totalDaysAcrossFleet = Math.max(1, filteredFleet.length * 14);
   let bookedDaysCount = 0;
 
   filteredFleet.forEach((machine) => {
@@ -169,26 +186,62 @@ export default function FleetCalendarPage() {
 
       {/* TIMELINE CONTROLS */}
       <div className="bg-white p-4 rounded-lg border border-gray-200 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-gray-500 uppercase">Category:</span>
-          <div className="inline-flex rounded border border-gray-300 bg-gray-50 p-0.5">
-            {[
-              { id: "all", label: "All Fleet (5)" },
-              { id: "loader", label: "Track Loaders" },
-              { id: "tractor", label: "Tractors" },
-              { id: "trailer", label: "Trailers" },
-            ].map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`px-3 py-1 text-xs font-bold rounded transition-colors ${activeCategory === cat.id
-                    ? "bg-red-600 text-white shadow-xs"
-                    : "text-gray-700 hover:text-gray-900"
-                  }`}
-              >
-                {cat.label}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-gray-500 uppercase">Category:</span>
+            <div className="inline-flex rounded border border-gray-300 bg-gray-50 p-0.5">
+              {[
+                { id: "all", label: `All Fleet (${FLEET.length})` },
+                { id: "loader", label: "Loaders & Skids" },
+                { id: "tractor", label: "Tractors" },
+                { id: "trailer", label: "Trailers" },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`px-3 py-1 text-xs font-bold rounded transition-colors cursor-pointer ${activeCategory === cat.id
+                      ? "bg-red-600 text-white shadow-xs"
+                      : "text-gray-700 hover:text-gray-900"
+                    }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 14-DAY WINDOW NAVIGATION */}
+          <div className="flex items-center gap-1 bg-gray-50 border border-gray-300 rounded p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setDayOffset((d) => d - 7)}
+              className="px-2 py-1 hover:bg-white rounded text-gray-700 hover:text-red-600 font-bold flex items-center gap-0.5 cursor-pointer"
+              title="Previous 7 days"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Prev</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDayOffset(0)}
+              className={`px-2.5 py-1 rounded font-black cursor-pointer ${
+                dayOffset === 0
+                  ? "bg-yellow-500 text-gray-950"
+                  : "bg-white text-gray-800 hover:bg-yellow-100"
+              }`}
+              title="Jump to Today (14-Day Window)"
+            >
+              {dayOffset === 0 ? `Today (${rangeLabel})` : rangeLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDayOffset((d) => d + 7)}
+              className="px-2 py-1 hover:bg-white rounded text-gray-700 hover:text-red-600 font-bold flex items-center gap-0.5 cursor-pointer"
+              title="Next 7 days"
+            >
+              <span>Next</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -223,10 +276,17 @@ export default function FleetCalendarPage() {
               {days.map((day) => (
                 <div
                   key={day.dateStr}
-                  className={`p-2 border-r border-gray-200 ${day.isWeekend ? "bg-yellow-50 text-yellow-900" : ""
-                    }`}
+                  className={`p-2 border-r border-gray-200 ${
+                    day.isToday
+                      ? "bg-red-50 text-red-700 border-b-2 border-b-red-600"
+                      : day.isWeekend
+                        ? "bg-yellow-50 text-yellow-900"
+                        : ""
+                  }`}
                 >
-                  <div className="text-[10px] text-gray-500">{day.dayName}</div>
+                  <div className="text-[10px] text-gray-500">
+                    {day.isToday ? "TODAY" : day.dayName}
+                  </div>
                   <div className="text-xs font-bold">{day.dayNum}</div>
                 </div>
               ))}
@@ -353,7 +413,7 @@ export default function FleetCalendarPage() {
             </div>
 
             <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search contractor, booking ID..."
@@ -640,9 +700,10 @@ export default function FleetCalendarPage() {
       <PhoneInLeadModal
         isOpen={isPhoneModalOpen}
         onClose={() => setIsPhoneModalOpen(false)}
-        onLeadCreated={(lead) => {
+        onLeadCreated={async (lead) => {
+          const bookingId = `BK-${Date.now().toString().slice(-4)}`;
           const newBooking: CalendarBooking = {
-            id: `BK-${Date.now().toString().slice(-4)}`,
+            id: bookingId,
             equipmentId: lead.equipmentId,
             customerName: lead.customerName,
             companyName: lead.companyName,
@@ -652,6 +713,31 @@ export default function FleetCalendarPage() {
             notes: lead.notes,
           };
           setBookings([newBooking, ...bookings]);
+
+          try {
+            await fetch("/api/bookings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: bookingId,
+                equipmentId: lead.equipmentId,
+                equipmentName: lead.equipmentName,
+                customerName: lead.customerName,
+                companyName: lead.companyName || "",
+                phone: lead.phone,
+                email: lead.email || "",
+                jobsiteAddress: lead.jobsiteAddress,
+                startDate: lead.startDate,
+                endDate: lead.endDate,
+                totalAmount: lead.quotedAmount,
+                notes: lead.notes || "",
+                status: "reserved",
+              }),
+            });
+            window.dispatchEvent(new Event("admin_data_updated"));
+          } catch (err) {
+            console.error("Calendar booking save error:", err);
+          }
         }}
       />
     </div>

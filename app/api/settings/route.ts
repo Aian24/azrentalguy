@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { queryDb, executeDb, getDbPool } from "@/lib/db";
 import { DEFAULT_APP_SETTINGS, AppSettings } from "@/lib/settings";
+import { requireAdminSession } from "@/lib/auth";
 
 export async function GET() {
   try {
@@ -45,6 +46,9 @@ export async function GET() {
 }
 
 export async function PUT(req: Request) {
+  const authError = await requireAdminSession();
+  if (authError) return authError;
+
   try {
     const settings: AppSettings = await req.json();
     const pool = getDbPool();

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Star,
   Send,
@@ -17,7 +17,7 @@ import {
   ChevronRight,
   Truck,
 } from "lucide-react";
-import { INITIAL_REVIEWS, ReviewFollowUp } from "@/lib/admin-data";
+import { INITIAL_REVIEWS, ReviewFollowUp, DispatchItem } from "@/lib/admin-data";
 import { COMPANY_INFO } from "@/lib/fleet";
 
 export default function ReviewBoosterPage() {
@@ -31,23 +31,97 @@ export default function ReviewBoosterPage() {
   const [testPhone, setTestPhone] = useState("(707) 326-5592");
   const [notification, setNotification] = useState<string | null>(null);
 
+  // Sync completed dispatches from MariaDB into post-rental review follow-up queue
+  useEffect(() => {
+    const loadCompletedReviews = async () => {
+      let savedStatusMap: Record<string, { queueStatus: ReviewFollowUp["queueStatus"]; sentAt?: string }> = {};
+      try {
+        const raw = localStorage.getItem("az_admin_review_statuses");
+        if (raw) savedStatusMap = JSON.parse(raw);
+      } catch {}
+
+      try {
+        const res = await fetch("/api/dispatch", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          const completed: DispatchItem[] = (data.dispatches || []).filter(
+            (d: DispatchItem) => d.status === "completed"
+          );
+          const mapped: ReviewFollowUp[] = completed.map((d) => {
+            const saved = savedStatusMap[d.id];
+            return {
+              id: `REV-${d.id.replace(/^AZR-/, "")}`,
+              customerName: d.customerName,
+              phone: d.phone || "",
+              equipmentName: d.equipmentName,
+              returnDate: d.returnDate || d.scheduledDate,
+              queueStatus: saved?.queueStatus || "queued",
+              sentAt: saved?.sentAt,
+              reviewLink: "https://g.page/r/azrentalguy/review",
+            };
+          });
+          setReviews(mapped);
+        }
+      } catch (err) {
+        console.error("Failed to load completed dispatches for reviews:", err);
+      }
+    };
+
+    loadCompletedReviews();
+    window.addEventListener("admin_data_updated", loadCompletedReviews);
+    return () => window.removeEventListener("admin_data_updated", loadCompletedReviews);
+  }, []);
+
   const showNotification = (msg: string) => {
     setNotification(msg);
     setTimeout(() => setNotification(null), 3500);
   };
 
-  const handleSendNow = (id: string, name: string) => {
+  const handleSendNow = (item: ReviewFollowUp) => {
+    const timestamp = new Date().toLocaleTimeString("en-US", {
+      timeZone: "America/Phoenix",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
     setReviews((prev) =>
       prev.map((r) =>
-        r.id === id ? { ...r, queueStatus: "sent", sentAt: "Just now" } : r
+        r.id === item.id ? { ...r, queueStatus: "sent", sentAt: timestamp } : r
       )
     );
-    showNotification(`Review request SMS sent to ${name}!`);
+
+    try {
+      const dispatchId = `AZR-${item.id.replace(/^REV-/, "")}`;
+      const raw = localStorage.getItem("az_admin_review_statuses");
+      const map = raw ? JSON.parse(raw) : {};
+      map[dispatchId] = { queueStatus: "sent", sentAt: timestamp };
+      map[item.id] = { queueStatus: "sent", sentAt: timestamp };
+      localStorage.setItem("az_admin_review_statuses", JSON.stringify(map));
+    } catch {}
+
+    // Launch native SMS composer with pre-filled template if phone is present
+    const filledSms = templateText
+      .replace("{CustomerName}", item.customerName)
+      .replace("{EquipmentName}", item.equipmentName)
+      .replace("{ReviewLink}", item.reviewLink);
+
+    if (item.phone && typeof window !== "undefined") {
+      const cleanPhone = item.phone.replace(/[^0-9+]/g, "");
+      if (cleanPhone) {
+        window.open(`sms:${cleanPhone}?body=${encodeURIComponent(filledSms)}`, "_self");
+      }
+    }
+
+    showNotification(`Review SMS prepared for ${item.customerName}!`);
   };
 
   const handleSendTestSms = (e: React.FormEvent) => {
     e.preventDefault();
-    showNotification(`Test review request SMS sent to ${testPhone}!`);
+    const cleanPhone = testPhone.replace(/[^0-9+]/g, "");
+    if (cleanPhone && typeof window !== "undefined") {
+      window.open(`sms:${cleanPhone}?body=${encodeURIComponent(previewSms)}`, "_self");
+    }
+    showNotification(`Test review SMS prepared for ${testPhone}!`);
   };
 
   // Filter reviews
@@ -107,12 +181,18 @@ export default function ReviewBoosterPage() {
               ))}
             </div>
             <span className="font-black text-gray-950 text-sm">5.0</span>
-            <span className="text-xs text-gray-600 font-medium">(48 Reviews)</span>
+            <span className="text-xs text-gray-600 font-medium">
+              ({reviews.filter((r) => r.queueStatus === "reviewed").length} Reviewed / {reviews.length} Completed)
+            </span>
           </div>
 
           <div className="h-10 px-3.5 bg-red-50 border border-red-200 rounded flex items-center gap-2 text-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xs cursor-pointer">
-            <span className="text-red-700 font-bold">SMS Conversion:</span>
-            <span className="text-sm font-black text-gray-950">88%</span>
+            <span className="text-red-700 font-bold">Outreach Sent:</span>
+            <span className="text-sm font-black text-gray-950">
+              {reviews.length > 0
+                ? `${Math.round((reviews.filter((r) => r.queueStatus === "sent" || r.queueStatus === "reviewed").length / reviews.length) * 100)}%`
+                : "0%"}
+            </span>
           </div>
         </div>
       </div>
@@ -141,7 +221,7 @@ export default function ReviewBoosterPage() {
 
           {/* SEARCH */}
           <div className="relative flex-1 min-w-[180px] max-w-sm">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search customer, phone, machine..."
@@ -278,7 +358,7 @@ export default function ReviewBoosterPage() {
                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
                     {item.queueStatus === "queued" ? (
                       <button
-                        onClick={() => handleSendNow(item.id, item.customerName)}
+                        onClick={() => handleSendNow(item)}
                         className="bg-yellow-500 hover:bg-yellow-600 text-gray-950 font-bold px-3 py-1.5 rounded text-xs border border-yellow-500 flex items-center gap-1.5 transition-colors shadow-xs ml-auto cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -286,7 +366,7 @@ export default function ReviewBoosterPage() {
                       </button>
                     ) : (
                       <button
-                        onClick={() => handleSendNow(item.id, item.customerName)}
+                        onClick={() => handleSendNow(item)}
                         className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold px-3 py-1.5 rounded text-xs border border-gray-300 transition-colors ml-auto cursor-pointer"
                       >
                         Resend SMS
@@ -373,7 +453,7 @@ export default function ReviewBoosterPage() {
                 <div>
                   {item.queueStatus === "queued" ? (
                     <button
-                      onClick={() => handleSendNow(item.id, item.customerName)}
+                      onClick={() => handleSendNow(item)}
                       className="bg-yellow-500 hover:bg-yellow-600 text-gray-950 font-bold px-3 py-1.5 rounded text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -381,7 +461,7 @@ export default function ReviewBoosterPage() {
                     </button>
                   ) : (
                     <button
-                      onClick={() => handleSendNow(item.id, item.customerName)}
+                      onClick={() => handleSendNow(item)}
                       className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold px-3 py-1.5 rounded text-xs border border-gray-300 transition-colors cursor-pointer"
                     >
                       Resend SMS

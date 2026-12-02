@@ -178,3 +178,74 @@ export function isDemoData(items: any[]): boolean {
     );
   });
 }
+
+export const PHOENIX_TIMEZONE = "America/Phoenix";
+
+/**
+ * Returns YYYY-MM-DD in America/Phoenix timezone, shifted by offsetDays.
+ */
+export function getPhoenixDateStr(offsetDays: number = 0): string {
+  const nowParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: PHOENIX_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+
+  if (offsetDays === 0) return nowParts;
+
+  const [y, m, d] = nowParts.split("-").map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return utcDate.toISOString().slice(0, 10);
+}
+
+/**
+ * Formats a YYYY-MM-DD date string to short label like "Dec 2".
+ */
+export function formatPhoenixShortDate(dateStr: string): string {
+  if (!dateStr) return "";
+  const parts = dateStr.slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+  const [y, m, d] = parts;
+  const dateObj = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return dateObj.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/**
+ * Formats a YYYY-MM-DD date string to full label like "Dec 2, 2026".
+ */
+export function formatPhoenixLongDate(dateStr: string): string {
+  if (!dateStr) return "";
+  const parts = dateStr.slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+  const [y, m, d] = parts;
+  const dateObj = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return dateObj.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/**
+ * Returns the Sunday-Saturday (or 7-day rolling Sun-Sat) week bounds for a Phoenix YYYY-MM-DD date.
+ */
+export function getPhoenixWeekBounds(anchorDateStr?: string): { start: string; end: string } {
+  const baseStr = anchorDateStr || getPhoenixDateStr(0);
+  const [y, m, d] = baseStr.split("-").map(Number);
+  const baseUtc = new Date(Date.UTC(y, m - 1, d));
+  const dayOfWeek = baseUtc.getUTCDay(); // 0 = Sun
+  const startUtc = new Date(baseUtc);
+  startUtc.setUTCDate(baseUtc.getUTCDate() - dayOfWeek);
+  const endUtc = new Date(startUtc);
+  endUtc.setUTCDate(startUtc.getUTCDate() + 6);
+  return {
+    start: startUtc.toISOString().slice(0, 10),
+    end: endUtc.toISOString().slice(0, 10),
+  };
+}

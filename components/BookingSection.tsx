@@ -25,7 +25,9 @@ export default function BookingSection() {
   const [address, setAddress] = useState("");
 
   const [submitted, setSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [agreementId, setAgreementId] = useState("");
+  const [bookedRanges, setBookedRanges] = useState<{ startDate: string; endDate: string }[]>([]);
 
   // SweetAlert-style Modal state
   const [modalConfig, setModalConfig] = useState<{
@@ -91,6 +93,29 @@ export default function BookingSection() {
 
   const machine = fleetList.find((m) => m.id === selectedMachineId) || fleetList[0] || FLEET[0];
 
+  // Fetch non-PII booked date ranges for selected equipment
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/bookings?equipmentId=${encodeURIComponent(selectedMachineId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.bookedRanges && Array.isArray(data.bookedRanges)) {
+          setBookedRanges(data.bookedRanges);
+        }
+      })
+      .catch(() => {
+        if (active) setBookedRanges([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedMachineId]);
+
+  const conflictingRange =
+    startDate && endDate
+      ? bookedRanges.find((r) => r.startDate <= endDate && r.endDate >= startDate)
+      : undefined;
+
   // Dynamic calculations via master pricing engine
   const quote = calculateQuote({
     equipmentId: selectedMachineId,
@@ -111,7 +136,7 @@ export default function BookingSection() {
   const tax = quote.costs.taxAmount;
   const grandTotal = quote.costs.totalDue;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!name.trim()) {
@@ -151,8 +176,54 @@ export default function BookingSection() {
     }
 
     const generatedId = "AZR-" + Math.floor(100000 + Math.random() * 900000);
+    setIsSubmitting(true);
+
+    try {
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: generatedId,
+          equipmentId: machine.id,
+          equipmentName: machine.name,
+          customerName: name,
+          phone,
+          email: email || "customer@example.com",
+          jobsiteAddress: address,
+          startDate,
+          endDate,
+          totalAmount: quote.costs.totalDue,
+          status: "reserved",
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 409) {
+        setIsSubmitting(false);
+        setModalConfig({
+          isOpen: true,
+          type: "warning",
+          title: "Equipment Dates Unavailable",
+          message:
+            data.error ||
+            `${machine.name} is already reserved for those dates. Please adjust your start or end date.`,
+          confirmText: "Choose New Dates",
+          onConfirm: () => setModalConfig((p) => ({ ...p, isOpen: false })),
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || "Booking request failed");
+      }
+    } catch (err) {
+      console.error("Hold sync error:", err);
+    }
+
     setAgreementId(generatedId);
     setSubmitted(true);
+    setIsSubmitting(false);
 
     // Sync to local state
     try {
@@ -194,31 +265,6 @@ export default function BookingSection() {
     } catch (e) {
       console.error("Local sync error", e);
     }
-
-    // Sync to MariaDB and dispatch notification email to jbone@azrentalguy.com
-    fetch("/api/bookings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: generatedId,
-        equipmentId: machine.id,
-        equipmentName: machine.name,
-        customerName: name,
-        phone,
-        email: email || "customer@example.com",
-        jobsiteAddress: address,
-        startDate,
-        endDate,
-        totalAmount: quote.costs.totalDue,
-        status: "reserved",
-      }),
-    })
-      .then(() => {
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new Event("admin_data_updated"));
-        }
-      })
-      .catch((err) => console.error("Hold sync error:", err));
   };
 
   return (
@@ -359,6 +405,17 @@ export default function BookingSection() {
                       />
                     </div>
                   </div>
+
+                  {conflictingRange && (
+                    <div className="p-3 bg-amber-50 border-2 border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950 font-semibold">
+                      <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Heads up: This machine is already booked from{" "}
+                        <strong>{conflictingRange.startDate}</strong> to{" "}
+                        <strong>{conflictingRange.endDate}</strong>. Please choose alternate dates.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* STEP 2: SERVICE OPTIONS (RICH FILLED CARDS) */}
@@ -571,10 +628,11 @@ export default function BookingSection() {
                 {/* SUBMIT BUTTON (SOLID RED PER USER RULE) */}
                 <button
                   type="submit"
-                  className="btn-red w-full py-4 rounded-2xl text-sm sm:text-base font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl hover:scale-102 transition-all cursor-pointer"
+                  disabled={isSubmitting}
+                  className="btn-red w-full py-4 rounded-2xl text-sm sm:text-base font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl hover:scale-102 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <Calendar className="w-5 h-5 text-white" />
-                  <span>Request 48-Hour Reservation Hold</span>
+                  <span>{isSubmitting ? "Checking Availability..." : "Request 48-Hour Reservation Hold"}</span>
                 </button>
               </form>
             </ScrollReveal>

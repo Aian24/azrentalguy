@@ -28,8 +28,12 @@ import {
   SalesTransaction,
   ActiveHold,
   INITIAL_HOLDS,
+  DispatchItem,
+  PipelineLead,
   isDemoData,
   purgeDemoStorage,
+  getPhoenixDateStr,
+  formatPhoenixShortDate,
 } from "@/lib/admin-data";
 import PhoneInLeadModal from "@/components/admin/PhoneInLeadModal";
 import { RotateCcw } from "lucide-react";
@@ -40,6 +44,9 @@ export default function RentalDashboardPage() {
   const [hoveredIndex, setHoveredIndex] = useState<number>(3);
   const [isHoveringChart, setIsHoveringChart] = useState(false);
   const [transactions, setTransactions] = useState<SalesTransaction[]>(INITIAL_SALES_TRANSACTIONS);
+  const [rawBookings, setRawBookings] = useState<any[]>([]);
+  const [dispatches, setDispatches] = useState<DispatchItem[]>([]);
+  const [leads, setLeads] = useState<PipelineLead[]>([]);
   const [holds, setHolds] = useState<ActiveHold[]>(INITIAL_HOLDS);
   const [tableSearch, setTableSearch] = useState("");
   const [tableStatus, setTableStatus] = useState("all");
@@ -84,9 +91,11 @@ export default function RentalDashboardPage() {
 
       // Sync with live MariaDB server database
       try {
-        const [resB, resH] = await Promise.all([
-          fetch("/api/bookings"),
-          fetch("/api/holds"),
+        const [resB, resH, resD, resL] = await Promise.all([
+          fetch("/api/bookings", { cache: "no-store" }),
+          fetch("/api/holds", { cache: "no-store" }),
+          fetch("/api/dispatch", { cache: "no-store" }),
+          fetch("/api/leads", { cache: "no-store" }),
         ]);
 
         if (resH.ok) {
@@ -96,18 +105,38 @@ export default function RentalDashboardPage() {
           }
         }
 
+        if (resD.ok) {
+          const dd = await resD.json();
+          if (dd.dispatches && Array.isArray(dd.dispatches)) {
+            setDispatches(dd.dispatches);
+          }
+        }
+
+        if (resL.ok) {
+          const dl = await resL.json();
+          if (dl.leads && Array.isArray(dl.leads)) {
+            setLeads(dl.leads);
+          }
+        }
+
         if (resB.ok) {
           const db = await resB.json();
           if (db.bookings && Array.isArray(db.bookings)) {
+            setRawBookings(db.bookings);
             const mappedTxns: SalesTransaction[] = db.bookings.map((b: any) => ({
               id: b.id,
               customerName: b.customerName,
               companyName: b.companyName || "",
               equipmentName: b.equipmentName,
               amount: Number(b.totalAmount || b.quotedAmount || 0),
-              date: b.created_at ? new Date(b.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "Today",
-              paymentMethod: "Credit Card (Pending)",
-              status: b.signatureData ? "Paid" : "Deposit Held",
+              date: b.created_at
+                ? formatPhoenixShortDate(new Date(b.created_at).toISOString().slice(0, 10))
+                : formatPhoenixShortDate(getPhoenixDateStr(0)),
+              paymentMethod: b.signatureData ? "Credit Card" : "Pre-Auth Hold",
+              status:
+                b.signatureData || b.status === "signed" || b.status === "completed" || b.status === "active"
+                  ? "Paid"
+                  : "Deposit Held",
               jobsite: b.jobsiteAddress || "Phoenix, AZ",
             }));
             setTransactions(mappedTxns);
@@ -134,16 +163,71 @@ export default function RentalDashboardPage() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // 28-DAY RENTAL PERFORMANCE DATA (BASELINE ZERO FOR LIVE PRODUCTION)
-  const lineData = [
-    { day: "Nov 01", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 05", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 10", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 15", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 20", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 25", rev: 0, bookings: 0, quotes: 0, y: 72 },
-    { day: "Nov 28", rev: 0, bookings: 0, quotes: 0, y: 72 },
-  ];
+  // LIVE AGGREGATED METRICS COMPUTED FROM MARIADB BOOKINGS, DISPATCHES & LEADS
+  const totalRevenue = transactions.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const signedOrPaidCount = transactions.filter((t) => t.status === "Paid").length;
+  const signRatePct =
+    transactions.length > 0 ? Math.round((signedOrPaidCount / transactions.length) * 100) : 0;
+  const avgJobValue =
+    transactions.length > 0 ? Math.round(totalRevenue / transactions.length) : 0;
+
+  const activeOnJobsiteIds = new Set(
+    dispatches
+      .filter((d) => d.status === "dispatched" || d.status === "on-site")
+      .map((d) => d.equipmentId)
+  );
+  const onJobsiteCount = activeOnJobsiteIds.size;
+
+  // Compute trailing performance curve dynamically over selected range (7d | 30d | 90d | 1y)
+  const rangeTotalDays =
+    timeRange === "7d" ? 6 : timeRange === "30d" ? 27 : timeRange === "90d" ? 84 : 360;
+  const bucketStep = Math.max(1, Math.floor(rangeTotalDays / 6));
+  const chartBuckets = Array.from({ length: 7 }, (_, i) => {
+    const startOffset = -rangeTotalDays + i * bucketStep;
+    const endOffset = i === 6 ? 0 : startOffset + bucketStep - 1;
+    const endStr = getPhoenixDateStr(endOffset);
+    const startStr = getPhoenixDateStr(startOffset);
+
+    const matchingBookings = rawBookings.filter((b) => {
+      const bDate = b.created_at
+        ? new Date(b.created_at).toISOString().slice(0, 10)
+        : String(b.startDate || "").slice(0, 10);
+      return bDate >= startStr && bDate <= endStr;
+    });
+
+    const matchingLeads = leads.filter((l) => {
+      const lDate = String(l.createdAt || "").slice(0, 10);
+      return lDate >= startStr && lDate <= endStr;
+    });
+
+    const rev = matchingBookings.reduce(
+      (sum, b) => sum + Number(b.totalAmount || b.quotedAmount || 0),
+      0
+    );
+
+    return {
+      day: formatPhoenixShortDate(endStr),
+      rev,
+      bookings: matchingBookings.length,
+      quotes: matchingBookings.length + matchingLeads.length,
+    };
+  });
+
+  const maxChartVal = Math.max(
+    1,
+    ...chartBuckets.map((p) =>
+      activeMetric === "revenue" ? p.rev : activeMetric === "bookings" ? p.bookings : p.quotes
+    )
+  );
+
+  const lineData = chartBuckets.map((p) => {
+    const val =
+      activeMetric === "revenue" ? p.rev : activeMetric === "bookings" ? p.bookings : p.quotes;
+    const y = val === 0 ? 72 : Math.max(14, Math.round(72 - (val / maxChartVal) * 56));
+    return { ...p, y };
+  });
+
+  const peakDaySales = Math.max(0, ...chartBuckets.map((p) => p.rev));
 
   // Catmull-Rom to Cubic Bezier spline interpolation for silky smooth continuous curve
   const getCurvedSvgPath = (points: { y: number }[], width = 600) => {
@@ -307,11 +391,11 @@ export default function RentalDashboardPage() {
             <DollarSign className="w-4 h-4 text-red-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-gray-950 mt-1 tracking-tight">
-            ${transactions.reduce((acc, t) => acc + (t.status === "Paid" ? t.amount : 0), 0).toLocaleString()}
+            ${totalRevenue.toLocaleString()}
           </div>
           <div className="flex items-center gap-1 text-xs font-bold text-gray-500 mt-1">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Live Verified Sales</span>
+            <span>{signedOrPaidCount} Signed • {transactions.length - signedOrPaidCount} Holds</span>
           </div>
         </div>
 
@@ -350,10 +434,10 @@ export default function RentalDashboardPage() {
             <Activity className="w-4 h-4 text-red-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-gray-950 mt-1 tracking-tight">
-            0 Runs
+            {holds.length + leads.length} Runs
           </div>
           <div className="text-xs text-gray-500 font-medium mt-1">
-            Ready for online holds
+            {holds.length} Active Holds • {leads.length} Pipeline Leads
           </div>
         </div>
 
@@ -368,11 +452,15 @@ export default function RentalDashboardPage() {
               <Truck className="w-4 h-4 text-yellow-600" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-gray-950 mt-1 tracking-tight">
-              0 of {FLEET.length} Units
+              {onJobsiteCount} of {FLEET.length} Units
             </div>
           </div>
           <div className="text-xs font-bold text-emerald-700 flex items-center justify-between mt-1">
-            <span>All 5 Units Available in Yard</span>
+            <span>
+              {onJobsiteCount === 0
+                ? `All ${FLEET.length} Units Available in Yard`
+                : `${FLEET.length - onJobsiteCount} In Yard • ${onJobsiteCount} Deployed`}
+            </span>
             <span className="text-red-600 font-black">Open Dispatch →</span>
           </div>
         </Link>
@@ -467,9 +555,27 @@ export default function RentalDashboardPage() {
 
           {/* Y-AXIS SCALE LABELS */}
           <div className="absolute right-0 top-6 bottom-8 flex flex-col justify-between text-xs text-gray-400 font-mono text-right pointer-events-none">
-            <span>{activeMetric === "revenue" ? "$4.5K" : activeMetric === "bookings" ? "4" : "30"}</span>
-            <span>{activeMetric === "revenue" ? "$3.0K" : activeMetric === "bookings" ? "3" : "20"}</span>
-            <span>{activeMetric === "revenue" ? "$1.5K" : activeMetric === "bookings" ? "1" : "10"}</span>
+            <span>
+              {activeMetric === "revenue"
+                ? maxChartVal >= 1000
+                  ? `$${(maxChartVal / 1000).toFixed(1)}K`
+                  : `$${maxChartVal}`
+                : maxChartVal}
+            </span>
+            <span>
+              {activeMetric === "revenue"
+                ? maxChartVal >= 1000
+                  ? `$${((maxChartVal * 0.66) / 1000).toFixed(1)}K`
+                  : `$${Math.round(maxChartVal * 0.66)}`
+                : Math.round(maxChartVal * 0.66)}
+            </span>
+            <span>
+              {activeMetric === "revenue"
+                ? maxChartVal >= 1000
+                  ? `$${((maxChartVal * 0.33) / 1000).toFixed(1)}K`
+                  : `$${Math.round(maxChartVal * 0.33)}`
+                : Math.round(maxChartVal * 0.33)}
+            </span>
             <span>0</span>
           </div>
 
@@ -552,24 +658,28 @@ export default function RentalDashboardPage() {
 
           {/* X-AXIS TIMELINE LABELS (RESPONSIVE NO-WRAP) */}
           <div className="flex justify-between text-[11px] sm:text-xs text-gray-500 font-medium pt-2 border-t border-gray-200 w-[92%]">
-            <span>Nov 01</span>
-            <span className="hidden sm:inline">Nov 05</span>
-            <span className="hidden xs:inline">Nov 10</span>
-            <span>Nov 15</span>
-            <span className="hidden sm:inline">Nov 20</span>
-            <span>Nov 28</span>
+            <span>{lineData[0]?.day}</span>
+            <span className="hidden sm:inline">{lineData[1]?.day}</span>
+            <span className="hidden xs:inline">{lineData[2]?.day}</span>
+            <span>{lineData[3]?.day}</span>
+            <span className="hidden sm:inline">{lineData[5]?.day}</span>
+            <span>{lineData[6]?.day}</span>
           </div>
         </div>
 
         {/* BOTTOM METRIC SUMMARY BAR */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-gray-100 text-sm">
           <div>
-            <span className="text-gray-400 block text-xs">Peak Day Sales</span>
-            <span className="font-black text-gray-950 text-base">$0</span>
+            <span className="text-gray-400 block text-xs">Peak Window Sales</span>
+            <span className="font-black text-gray-950 text-base">
+              ${peakDaySales.toLocaleString()}
+            </span>
           </div>
           <div>
-            <span className="text-gray-400 block text-xs">Avg Daily Rate</span>
-            <span className="font-black text-gray-950 text-base">$0 / job</span>
+            <span className="text-gray-400 block text-xs">Avg Booking Value</span>
+            <span className="font-black text-gray-950 text-base">
+              ${avgJobValue.toLocaleString()} / job
+            </span>
           </div>
           <div>
             <span className="text-gray-400 block text-xs">Delivery Flat Fee</span>
@@ -577,7 +687,7 @@ export default function RentalDashboardPage() {
           </div>
           <div>
             <span className="text-gray-400 block text-xs">Holds Converted</span>
-            <span className="font-black text-red-600 text-base">0% Sign Rate</span>
+            <span className="font-black text-red-600 text-base">{signRatePct}% Sign Rate</span>
           </div>
         </div>
       </div>
@@ -607,9 +717,11 @@ export default function RentalDashboardPage() {
 
           <div className="divide-y divide-gray-100">
             {FLEET.map((machine) => {
-              const rev = 0;
-              const pct = 0;
-              const isOnJobsite = false;
+              const rev = rawBookings
+                .filter((b) => b.equipmentId === machine.id)
+                .reduce((sum, b) => sum + Number(b.totalAmount || b.quotedAmount || 0), 0);
+              const pct = totalRevenue > 0 ? Math.round((rev / totalRevenue) * 100) : 0;
+              const isOnJobsite = activeOnJobsiteIds.has(machine.id);
 
               return (
                 <div
@@ -634,8 +746,14 @@ export default function RentalDashboardPage() {
                     </div>
 
                     {/* STATUS BADGE - MOBILE RIGHT POSITION */}
-                    <span className="sm:hidden text-[10px] font-black px-2 py-0.5 rounded shrink-0 bg-yellow-100 text-yellow-950 border border-yellow-300">
-                      In Yard
+                    <span
+                      className={`sm:hidden text-[10px] font-black px-2 py-0.5 rounded shrink-0 border ${
+                        isOnJobsite
+                          ? "bg-red-600 text-white border-red-600"
+                          : "bg-yellow-100 text-yellow-950 border-yellow-300"
+                      }`}
+                    >
+                      {isOnJobsite ? "On Jobsite" : "In Yard"}
                     </span>
                   </div>
 
@@ -643,16 +761,22 @@ export default function RentalDashboardPage() {
                     <span className="sm:hidden text-xs text-gray-500 font-semibold">Monthly Share:</span>
                     <div className="text-right">
                       <span className="font-black text-gray-950 block text-xs sm:text-base">
-                        $0
+                        ${rev.toLocaleString()}
                       </span>
                       <span className="text-[10px] sm:text-xs text-gray-400 font-medium">
-                        0% of sales
+                        {pct}% of sales
                       </span>
                     </div>
 
                     {/* STATUS BADGE - DESKTOP */}
-                    <span className="hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded shrink-0 bg-yellow-50 text-yellow-800 border border-yellow-300">
-                      In Yard
+                    <span
+                      className={`hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded shrink-0 border ${
+                        isOnJobsite
+                          ? "bg-red-600 text-white border-red-600"
+                          : "bg-yellow-50 text-yellow-800 border-yellow-300"
+                      }`}
+                    >
+                      {isOnJobsite ? "On Jobsite" : "In Yard"}
                     </span>
                   </div>
                 </div>
@@ -766,7 +890,7 @@ export default function RentalDashboardPage() {
 
             {/* SEARCH */}
             <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search contractor, invoice, unit..."

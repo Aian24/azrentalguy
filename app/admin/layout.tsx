@@ -27,6 +27,10 @@ import {
   PanelLeftOpen,
   ChevronLeft,
   ChevronRight,
+  FileSignature,
+  Gauge,
+  Users,
+  Receipt,
 } from "lucide-react";
 import { COMPANY_INFO } from "@/lib/fleet";
 import PhoneInLeadModal from "@/components/admin/PhoneInLeadModal";
@@ -121,9 +125,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       // Sync with live MariaDB server database
       try {
-        const [resHolds, resBookings] = await Promise.all([
-          fetch("/api/holds"),
-          fetch("/api/bookings"),
+        const [resHolds, resDispatch, resLeads] = await Promise.all([
+          fetch("/api/holds", { cache: "no-store" }),
+          fetch("/api/dispatch", { cache: "no-store" }),
+          fetch("/api/leads", { cache: "no-store" }),
         ]);
 
         if (resHolds.ok) {
@@ -133,10 +138,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           }
         }
 
-        if (resBookings.ok) {
-          const dataB = await resBookings.json();
-          if (dataB.bookings && Array.isArray(dataB.bookings)) {
-            setDispatchCount(dataB.bookings.length);
+        if (resDispatch.ok) {
+          const dataD = await resDispatch.json();
+          if (dataD.dispatches && Array.isArray(dataD.dispatches)) {
+            setDispatchCount(dataD.dispatches.length);
+          }
+        }
+
+        if (resLeads.ok) {
+          const dataL = await resLeads.json();
+          if (dataL.leads && Array.isArray(dataL.leads)) {
+            setPipelineCount(dataL.leads.length);
           }
         }
       } catch (err) {
@@ -165,21 +177,27 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isHoldsDropdownOpen]);
 
-  // AUTHENTICATION GUARD
+  // AUTHENTICATION GUARD (SERVER SESSION COOKIE VERIFIED)
   useEffect(() => {
     if (pathname === "/admin/login") {
       setIsAuthenticated(true);
       return;
     }
 
-    const checkAuth = () => {
-      const auth = localStorage.getItem("az_admin_auth");
-      if (auth === "true") {
-        setIsAuthenticated(true);
-      } else {
-        setIsAuthenticated(false);
-        router.push("/admin/login");
-      }
+    const checkAuth = async () => {
+      try {
+        const res = await fetch("/api/auth", { cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data.authenticated) {
+          localStorage.setItem("az_admin_auth", "true");
+          setIsAuthenticated(true);
+          return;
+        }
+      } catch {}
+
+      localStorage.removeItem("az_admin_auth");
+      setIsAuthenticated(false);
+      router.push("/admin/login");
     };
 
     checkAuth();
@@ -224,6 +242,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { label: "Dispatch", href: "/admin/dispatch", icon: Truck, badge: String(dispatchCount) },
     { label: "Pipeline", href: "/admin/pipeline", icon: LayoutDashboard, badge: String(pipelineCount) },
     { label: "Calendar", href: "/admin/calendar", icon: Calendar, badge: "14-Day" },
+    { label: "Agreements", href: "/admin/agreements", icon: FileSignature, badge: "Contracts" },
+    { label: "Returns & Hours", href: "/admin/returns", icon: Gauge, badge: "Yard" },
+    { label: "Customers", href: "/admin/customers", icon: Users, badge: "CRM" },
+    { label: "Billing & Deposits", href: "/admin/billing", icon: Receipt, badge: "$500" },
     { label: "Fleet & Pricing", href: "/admin/fleet", icon: Wrench, badge: "5 Units" },
     { label: "Permits", href: "/admin/permits", icon: FileText, badge: String(permitCount) },
     { label: "Reviews", href: "/admin/reviews", icon: Star, badge: "5.0" },
@@ -231,8 +253,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { label: "User Manual", href: "/admin/manual", icon: BookOpen, badge: "Guide" },
   ];
 
-  const handleLeadCreated = (newLead: PipelineLead) => {
+  const handleLeadCreated = async (newLead: PipelineLead) => {
     if (typeof window !== "undefined") {
+      try {
+        const res = await fetch("/api/leads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(newLead),
+        });
+        if (res.ok) {
+          window.dispatchEvent(new Event("admin_data_updated"));
+          return;
+        }
+      } catch (err) {
+        console.error("Failed to save lead to DB", err);
+      }
       try {
         const stored = localStorage.getItem("az_admin_leads");
         const list = stored ? JSON.parse(stored) : [];
@@ -245,8 +280,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (typeof window !== "undefined") {
+      try {
+        await fetch("/api/auth", { method: "DELETE" });
+      } catch {}
       localStorage.removeItem("az_admin_auth");
       document.cookie = "az_admin_auth=; path=/; max-age=0";
       router.push("/admin/login");
@@ -337,22 +375,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             >
               <X className="w-5 h-5" />
             </button>
-          </div>
-
-          {/* QUICK STATUS */}
-          <div
-            className={`px-3 py-2 bg-yellow-50/60 border-b border-gray-100 flex items-center text-xs ${isSidebarCollapsed ? "justify-center" : "justify-between"
-              }`}
-          >
-            <div className="flex items-center gap-1.5" title="Cave Creek Yard: Open">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse shrink-0"></span>
-              {!isSidebarCollapsed && (
-                <span className="text-gray-800 font-semibold text-xs truncate">Cave Creek Yard</span>
-              )}
-            </div>
-            {!isSidebarCollapsed && (
-              <span className="text-red-600 font-black text-[11px] tracking-wide shrink-0">YARD OPEN</span>
-            )}
           </div>
 
           {/* CTA: NEW LEAD MODAL */}

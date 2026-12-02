@@ -63,7 +63,7 @@ export async function GET() {
           DEFAULT_APP_SETTINGS.waiverRate / 100,
           DEFAULT_APP_SETTINGS.deliveryFee,
           DEFAULT_APP_SETTINGS.depositAmount,
-          "1984",
+          "azrentaladmin",
         ]
       );
     }
@@ -71,7 +71,17 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       message: "MariaDB tables and seed data initialized successfully on Plesk!",
-      tables: ["equipments", "bookings", "reservation_holds", "pipeline_leads", "dispatches", "app_settings"],
+      tables: [
+        "equipments",
+        "bookings",
+        "reservation_holds",
+        "pipeline_leads",
+        "dispatches",
+        "app_settings",
+        "inspection_returns",
+        "customer_profiles",
+        "billing_records",
+      ],
     });
   } catch (error: any) {
     return NextResponse.json({

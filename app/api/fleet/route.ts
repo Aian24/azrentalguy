@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { queryDb, executeDb, getDbPool } from "@/lib/db";
 import { FLEET, EquipmentItem } from "@/lib/fleet";
+import { requireAdminSession } from "@/lib/auth";
 
 export async function GET() {
   try {
@@ -63,6 +64,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const authError = await requireAdminSession();
+  if (authError) return authError;
+
   try {
     const payload = await req.json();
     const items: EquipmentItem[] = Array.isArray(payload) ? payload : [payload];

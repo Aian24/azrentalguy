@@ -14,26 +14,43 @@ export default function AdminLoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsLoading(true);
 
-    // Standard credential validation (admin / dynamic admin password)
-    setTimeout(() => {
-      const activePassword = getAdminPassword();
-      if (username.trim() === "admin" && password === activePassword) {
-        // Set authentication state in localStorage and Cookie
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+        }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
         if (typeof window !== "undefined") {
           localStorage.setItem("az_admin_auth", "true");
-          document.cookie = "az_admin_auth=true; path=/; max-age=86400; SameSite=Lax";
         }
         router.push("/admin");
-      } else {
-        setError("Invalid operator credentials. Access restricted to authorized personnel.");
-        setIsLoading(false);
+        return;
       }
-    }, 400);
+
+      setError(data.error || "Invalid operator credentials. Access restricted to authorized personnel.");
+    } catch {
+      // Fallback check if offline during local dev
+      const activePassword = getAdminPassword();
+      if (username.trim() === "admin" && password === activePassword) {
+        localStorage.setItem("az_admin_auth", "true");
+        router.push("/admin");
+        return;
+      }
+      setError("Authentication request failed. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (

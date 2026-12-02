@@ -20,12 +20,20 @@ import {
   RotateCcw,
   Printer,
   FileText,
+  Edit,
+  Trash2,
+  Save,
 } from "lucide-react";
+import { showConfirm } from "@/lib/swal";
 import {
   INITIAL_DISPATCH,
   INITIAL_HOLDS,
   DispatchItem,
   ActiveHold,
+  getPhoenixDateStr,
+  formatPhoenixShortDate,
+  formatPhoenixLongDate,
+  getPhoenixWeekBounds,
 } from "@/lib/admin-data";
 import { FLEET } from "@/lib/fleet";
 import PhoneInLeadModal from "@/components/admin/PhoneInLeadModal";
@@ -93,46 +101,49 @@ export default function AdminDispatchPage() {
 
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [isManifestModalOpen, setIsManifestModalOpen] = useState(false);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [editingDispatch, setEditingDispatch] = useState<DispatchItem | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [actionNotice, setActionNotice] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  const [savingStatusId, setSavingStatusId] = useState<string | null>(null);
+
+  const DRIVER_OPTIONS = [
+    "J-Bone Fleet Transport",
+    "Customer Pickup (Yard)",
+    "Trevor (Driver 1)",
+    "Marcus (Driver 2)",
+    "Unassigned",
+  ];
+
+  // Dynamic Date Constants (Standardized for America/Phoenix Operations)
+  const todayStr = getPhoenixDateStr(0);
+  const tomorrowStr = getPhoenixDateStr(1);
+  const yesterdayStr = getPhoenixDateStr(-1);
+  const todayShort = formatPhoenixShortDate(todayStr);
+  const tomorrowShort = formatPhoenixShortDate(tomorrowStr);
+  const yesterdayShort = formatPhoenixShortDate(yesterdayStr);
+  const todayLong = formatPhoenixLongDate(todayStr);
+  const weekBounds = getPhoenixWeekBounds(todayStr);
 
   // Sync live dispatches and holds from MariaDB
   useEffect(() => {
     const fetchDispatchData = async () => {
       try {
-        const [resHolds, resBookings] = await Promise.all([
-          fetch("/api/holds"),
-          fetch("/api/bookings"),
+        const [resHolds, resDispatch] = await Promise.all([
+          fetch("/api/holds", { cache: "no-store" }),
+          fetch("/api/dispatch", { cache: "no-store" }),
         ]);
 
         if (resHolds.ok) {
           const dh = await resHolds.json();
-          if (dh.holds && Array.isArray(dh.holds) && dh.holds.length > 0) {
+          if (dh.holds && Array.isArray(dh.holds)) {
             setHoldsList(dh.holds);
           }
         }
 
-        if (resBookings.ok) {
-          const db = await resBookings.json();
-          if (db.bookings && Array.isArray(db.bookings) && db.bookings.length > 0) {
-            const mapped: DispatchItem[] = db.bookings.map((b: any) => ({
-              id: b.id,
-              customerName: b.customerName,
-              companyName: b.companyName,
-              phone: b.phone || "",
-              email: b.email || "",
-              equipmentId: b.equipmentId,
-              equipmentName: b.equipmentName,
-              jobsiteAddress: b.jobsiteAddress || "Phoenix, AZ",
-              zipCode: "85001",
-              scheduledDate: b.startDate ? String(b.startDate).slice(0, 10) : "2026-11-20",
-              scheduledTime: "07:00 AM",
-              returnDate: b.endDate ? String(b.endDate).slice(0, 10) : "2026-11-21",
-              type: "delivery",
-              status: "scheduled",
-              driver: "J-Bone Fleet Transport",
-              amount: Number(b.totalAmount || b.quotedAmount || b.amount || 0),
-            }));
-            setDispatchList(mapped);
+        if (resDispatch.ok) {
+          const dd = await resDispatch.json();
+          if (dd.dispatches && Array.isArray(dd.dispatches)) {
+            setDispatchList(dd.dispatches);
           }
         }
       } catch (err) {
@@ -145,31 +156,171 @@ export default function AdminDispatchPage() {
     return () => window.removeEventListener("admin_data_updated", fetchDispatchData);
   }, []);
 
-  const showNotice = (msg: string) => {
-    setActionNotice(msg);
+  const showNotice = (msg: string, type: "success" | "error" = "success") => {
+    setActionNotice({ msg, type });
     setTimeout(() => setActionNotice(null), 3500);
   };
 
-  const handleStatusChange = (id: string, newStatus: DispatchItem["status"]) => {
+  const handleStatusChange = async (id: string, newStatus: DispatchItem["status"]) => {
+    const existing = dispatchList.find((d) => d.id === id);
+    const previousStatus = existing?.status || "scheduled";
+    if (previousStatus === newStatus) return;
+
+    // Optimistic UI update
+    setSavingStatusId(id);
     setDispatchList((prev) =>
       prev.map((d) => (d.id === id ? { ...d, status: newStatus } : d))
     );
-    showNotice(`Dispatch ${id} updated to ${newStatus.toUpperCase()}`);
+
+    try {
+      const res = await fetch("/api/dispatch", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status: newStatus }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to save status update");
+      }
+
+      showNotice(`Dispatch ${id} saved as ${STATUS_CONFIG[newStatus].label.toUpperCase()}`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch (err: any) {
+      // Revert optimistic state if persistence fails
+      setDispatchList((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, status: previousStatus } : d))
+      );
+      showNotice(err?.message || `Failed to update status for ${id}`, "error");
+    } finally {
+      setSavingStatusId(null);
+    }
   };
 
-  const handleSendReminder = (customer: string, phone: string) => {
+  const handleDriverChange = async (id: string, newDriver: string) => {
+    const existing = dispatchList.find((d) => d.id === id);
+    const previousDriver = existing?.driver || "J-Bone Fleet Transport";
+    if (previousDriver === newDriver) return;
+
+    setDispatchList((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, driver: newDriver } : d))
+    );
+
+    try {
+      const res = await fetch("/api/dispatch", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, driver: newDriver }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update driver");
+      }
+      showNotice(`Driver for ${id} assigned to ${newDriver}`);
+    } catch (err: any) {
+      setDispatchList((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, driver: previousDriver } : d))
+      );
+      showNotice(err?.message || "Failed to update driver assignment", "error");
+    }
+  };
+
+  const handleSaveDispatchEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDispatch) return;
+    setIsSavingEdit(true);
+
+    try {
+      const res = await fetch("/api/dispatch", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingDispatch.id,
+          driver: editingDispatch.driver,
+          scheduledDate: editingDispatch.scheduledDate,
+          scheduledTime: editingDispatch.scheduledTime,
+          returnDate: editingDispatch.returnDate,
+          jobsiteAddress: editingDispatch.jobsiteAddress,
+          notes: editingDispatch.notes || "",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to save dispatch details");
+      }
+
+      setDispatchList((prev) =>
+        prev.map((d) => (d.id === editingDispatch.id ? editingDispatch : d))
+      );
+      showNotice(`Saved updated schedule & notes for ${editingDispatch.id}`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+      setEditingDispatch(null);
+    } catch (err: any) {
+      showNotice(err?.message || "Failed to update dispatch", "error");
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDeleteDispatch = async (item: DispatchItem) => {
+    const confirmRes = await showConfirm({
+      title: `Delete Dispatch ${item.id}?`,
+      text: `This removes ${item.customerName}'s ${item.equipmentName} record from Dispatches, Bookings, and Reservation Holds in MariaDB.`,
+      icon: "warning",
+      confirmButtonText: "Yes, Delete Record",
+      cancelButtonText: "Cancel",
+      confirmButtonColor: "#CA021E",
+    });
+
+    if (!confirmRes.isConfirmed) return;
+
+    const prevList = dispatchList;
+    setDispatchList((prev) => prev.filter((d) => d.id !== item.id));
+
+    try {
+      const res = await fetch(`/api/dispatch?id=${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to delete dispatch");
+      }
+      showNotice(`Deleted dispatch & booking ${item.id}`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch (err: any) {
+      setDispatchList(prevList);
+      showNotice(err?.message || `Failed to delete ${item.id}`, "error");
+    }
+  };
+
+  const handleSendReminder = async (customer: string, phone: string, equipmentName?: string) => {
+    try {
+      await fetch("/api/holds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reminder", customerName: customer, phone, equipmentName }),
+      });
+    } catch {}
     showNotice(`SMS agreement reminder sent to ${customer} (${phone})`);
   };
 
-  const handleReleaseHold = (id: string, name: string) => {
+  const handleReleaseHold = async (id: string, name: string) => {
+    const prevHolds = holdsList;
     setHoldsList((prev) => prev.filter((h) => h.id !== id));
-    showNotice(`Hold ${id} released for ${name}`);
+    try {
+      const res = await fetch("/api/holds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "release", id }),
+      });
+      if (!res.ok) throw new Error("Failed to release hold in database");
+      showNotice(`Hold ${id} released for ${name}`);
+      window.dispatchEvent(new Event("admin_data_updated"));
+    } catch {
+      setHoldsList(prevHolds);
+      showNotice(`Could not release hold ${id}`, "error");
+    }
   };
-
-  // Date Constants (Standardized for Phoenix Operations)
-  const todayStr = "2026-11-19";
-  const tomorrowStr = "2026-11-20";
-  const yesterdayStr = "2026-11-18";
 
   // Category Counts for Quick Filter Pills
   const todayCount = dispatchList.filter((d) => d.scheduledDate === todayStr).length;
@@ -177,7 +328,7 @@ export default function AdminDispatchPage() {
   const yesterdayCount = dispatchList.filter((d) => d.scheduledDate === yesterdayStr).length;
   const pastCount = dispatchList.filter((d) => d.scheduledDate < todayStr).length;
   const weekCount = dispatchList.filter(
-    (d) => d.scheduledDate >= "2026-11-17" && d.scheduledDate <= "2026-11-23"
+    (d) => d.scheduledDate >= weekBounds.start && d.scheduledDate <= weekBounds.end
   ).length;
   const allCount = dispatchList.length;
 
@@ -205,7 +356,7 @@ export default function AdminDispatchPage() {
       matchesDate = item.scheduledDate < todayStr;
     } else if (dateFilter === "week") {
       matchesDate =
-        item.scheduledDate >= "2026-11-17" && item.scheduledDate <= "2026-11-23";
+        item.scheduledDate >= weekBounds.start && item.scheduledDate <= weekBounds.end;
     }
 
     return matchesSearch && matchesStatus && matchesDate;
@@ -236,9 +387,15 @@ export default function AdminDispatchPage() {
     <div className="space-y-6 font-sans text-gray-900 pb-12">
       {/* TOAST */}
       {actionNotice && (
-        <div className="fixed top-16 right-6 z-50 bg-red-600 text-white font-bold px-4 py-2.5 rounded shadow-lg text-sm flex items-center gap-2 border border-yellow-400 animate-in fade-in">
+        <div
+          className={`fixed top-16 right-6 z-50 text-white font-bold px-4 py-2.5 rounded shadow-lg text-sm flex items-center gap-2 border animate-in fade-in ${
+            actionNotice.type === "error"
+              ? "bg-red-800 border-red-300"
+              : "bg-red-600 border-yellow-400"
+          }`}
+        >
           <CheckCircle2 className="w-4 h-4 text-yellow-300" />
-          <span>{actionNotice}</span>
+          <span>{actionNotice.msg}</span>
         </div>
       )}
 
@@ -289,10 +446,10 @@ export default function AdminDispatchPage() {
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider block">
-              Today's Dispatches
+              Today&apos;s Dispatches
             </span>
             <span className="text-[11px] font-black text-red-600 group-hover:underline">
-              Nov 19 →
+              {todayShort} →
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-gray-950 mt-1">
@@ -320,10 +477,10 @@ export default function AdminDispatchPage() {
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider block">
-              Tomorrow's Schedule
+              Tomorrow&apos;s Schedule
             </span>
             <span className="text-[11px] font-black text-yellow-800 group-hover:underline">
-              Nov 20 →
+              {tomorrowShort} →
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-gray-950 mt-1">
@@ -395,7 +552,7 @@ export default function AdminDispatchPage() {
         <div className="p-3.5 border-b border-gray-200 bg-gray-50 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
           {/* SEARCH */}
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search dispatch, contractor, unit..."
@@ -433,13 +590,13 @@ export default function AdminDispatchPage() {
               All Dates ({allCount})
             </option>
             <option value="today" className="bg-white text-red-700 font-bold">
-              Today (Nov 19) ({todayCount})
+              Today ({todayShort}) ({todayCount})
             </option>
             <option value="tomorrow" className="bg-white text-yellow-800 font-bold">
-              Tomorrow (Nov 20) ({tomorrowCount})
+              Tomorrow ({tomorrowShort}) ({tomorrowCount})
             </option>
             <option value="yesterday" className="bg-white text-gray-700 font-bold">
-              Yesterday (Nov 18) ({yesterdayCount})
+              Yesterday ({yesterdayShort}) ({yesterdayCount})
             </option>
             <option value="week" className="bg-white text-gray-800 font-bold">
               This Week ({weekCount})
@@ -552,7 +709,9 @@ export default function AdminDispatchPage() {
               {displayedDispatch.map((item) => (
                 <tr
                   key={item.id}
-                  className="transition-all duration-150 hover:bg-yellow-50/50 hover:translate-x-1 cursor-pointer"
+                  onClick={() => setEditingDispatch({ ...item })}
+                  title="Click row to edit delivery schedule, driver, or notes"
+                  className="transition-all duration-150 hover:bg-yellow-50/50 cursor-pointer"
                 >
                   <td className="py-3.5 px-4 font-mono font-bold text-gray-800">
                     {item.id}
@@ -587,25 +746,27 @@ export default function AdminDispatchPage() {
                     {item.scheduledDate === todayStr ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white font-black text-xs shadow-xs">
                         <Calendar className="w-3 h-3 text-yellow-300" />
-                        Today (Nov 19)
+                        Today ({todayShort})
                       </span>
                     ) : item.scheduledDate === tomorrowStr ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-yellow-500 text-gray-950 font-black text-xs">
                         <Calendar className="w-3 h-3" />
-                        Tomorrow (Nov 20)
+                        Tomorrow ({tomorrowShort})
                       </span>
                     ) : item.scheduledDate === yesterdayStr ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-200 text-gray-800 font-bold text-xs">
                         <Clock className="w-3 h-3 text-gray-500" />
-                        Yesterday (Nov 18)
+                        Yesterday ({yesterdayShort})
                       </span>
                     ) : item.scheduledDate < todayStr ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-100 text-gray-600 font-semibold text-xs border border-gray-200">
-                        <span>Past ({item.scheduledDate.slice(5)})</span>
+                        <Clock className="w-3 h-3 text-gray-400" />
+                        <span>Past ({formatPhoenixShortDate(item.scheduledDate)})</span>
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-yellow-100 text-yellow-900 border border-yellow-300 font-bold text-xs">
-                        <span>Upcoming ({item.scheduledDate.slice(5)})</span>
+                        <Calendar className="w-3 h-3 text-yellow-800" />
+                        <span>Upcoming ({formatPhoenixShortDate(item.scheduledDate)})</span>
                       </span>
                     )}
                     <div className="font-semibold text-gray-900 text-xs mt-1">
@@ -615,20 +776,41 @@ export default function AdminDispatchPage() {
                       Return: {item.returnDate}
                     </div>
                   </td>
-                  <td className="py-3.5 px-4 text-gray-700 text-xs">
-                    {item.driver}
+                  <td
+                    className="py-3.5 px-4 text-gray-700 text-xs whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <select
+                      value={item.driver}
+                      onChange={(e) => handleDriverChange(item.id, e.target.value)}
+                      aria-label={`Driver for ${item.id}`}
+                      className="text-xs font-semibold text-gray-800 bg-white border border-gray-300 hover:border-red-400 rounded px-2 py-1 focus:outline-none focus:border-red-600 cursor-pointer max-w-[165px]"
+                    >
+                      {!DRIVER_OPTIONS.includes(item.driver) && (
+                        <option value={item.driver}>{item.driver}</option>
+                      )}
+                      {DRIVER_OPTIONS.map((drv) => (
+                        <option key={drv} value={drv}>
+                          {drv}
+                        </option>
+                      ))}
+                    </select>
                   </td>
                   <td className="py-3.5 px-4 text-right font-black text-gray-950 text-base">
                     ${(item.amount || 0).toLocaleString()}
                   </td>
                   {/* COLOR-CODED STATUS SELECT (MATCHING PIPELINE / PERMITS) */}
-                  <td className="py-3.5 px-4 whitespace-nowrap">
+                  <td
+                    className="py-3.5 px-4 whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <select
                       value={item.status}
+                      disabled={savingStatusId === item.id}
                       onChange={(e) =>
                         handleStatusChange(item.id, e.target.value as DispatchItem["status"])
                       }
-                      className={`text-xs font-bold px-2.5 py-1 rounded border focus:outline-none cursor-pointer transition-colors shadow-2xs ${STATUS_CONFIG[item.status].selectClass
+                      className={`text-xs font-bold px-2.5 py-1 rounded border focus:outline-none cursor-pointer transition-colors shadow-2xs disabled:opacity-60 ${STATUS_CONFIG[item.status].selectClass
                         }`}
                     >
                       <option value="scheduled" className="bg-white text-yellow-950 font-bold">
@@ -648,15 +830,50 @@ export default function AdminDispatchPage() {
                       </option>
                     </select>
                   </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <a
-                      href={`https://maps.google.com/?q=${encodeURIComponent(item.jobsiteAddress)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 bg-gray-100 hover:bg-yellow-50 text-gray-800 text-xs font-bold rounded border border-gray-300 inline-flex items-center gap-1"
-                    >
-                      <span>Map</span>
-                    </a>
+                  <td
+                    className="py-3.5 px-4 text-right whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <a
+                        href={`https://maps.google.com/?q=${encodeURIComponent(item.jobsiteAddress)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Open ${item.jobsiteAddress} in Google Maps`}
+                        className="px-2.5 py-1.5 bg-gray-100 hover:bg-yellow-50 text-gray-800 hover:text-red-700 text-xs font-bold rounded border border-gray-300 hover:border-red-300 inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        <span>Map</span>
+                        <ExternalLink className="w-3 h-3 text-gray-400 shrink-0" />
+                      </a>
+
+                      <Link
+                        href={`/agreement/${encodeURIComponent(item.id)}`}
+                        target="_blank"
+                        title={`View Digital Rental Agreement #${item.id}`}
+                        className="p-1.5 bg-white hover:bg-blue-50 text-gray-600 hover:text-blue-700 rounded border border-gray-300 hover:border-blue-300 inline-flex items-center justify-center transition-colors shadow-2xs"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                      </Link>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingDispatch({ ...item })}
+                        title={`Edit delivery schedule & notes for ${item.id}`}
+                        className="p-1.5 bg-white hover:bg-yellow-50 text-gray-600 hover:text-yellow-800 rounded border border-gray-300 hover:border-yellow-400 inline-flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDispatch(item)}
+                        title={`Cancel / delete ${item.id}`}
+                        className="p-1.5 bg-white hover:bg-red-50 text-gray-500 hover:text-red-700 rounded border border-gray-300 hover:border-red-300 inline-flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -682,13 +899,21 @@ export default function AdminDispatchPage() {
                     <span className="font-mono font-bold text-gray-500 text-xs">{item.id}</span>
                     {item.scheduledDate === todayStr ? (
                       <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-black text-[10px]">
-                        Today
+                        Today ({todayShort})
                       </span>
                     ) : item.scheduledDate === tomorrowStr ? (
                       <span className="px-1.5 py-0.5 rounded bg-yellow-500 text-gray-950 font-black text-[10px]">
-                        Tomorrow
+                        Tomorrow ({tomorrowShort})
                       </span>
-                    ) : null}
+                    ) : item.scheduledDate === yesterdayStr ? (
+                      <span className="px-1.5 py-0.5 rounded bg-gray-200 text-gray-800 font-bold text-[10px]">
+                        Yesterday
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-semibold text-[10px] border border-gray-200">
+                        {formatPhoenixShortDate(item.scheduledDate)}
+                      </span>
+                    )}
                   </div>
                   <div className="font-black text-gray-950 text-sm truncate mt-0.5">{item.customerName}</div>
                   {item.companyName && (
@@ -702,10 +927,11 @@ export default function AdminDispatchPage() {
                   <div className="mt-1">
                     <select
                       value={item.status}
+                      disabled={savingStatusId === item.id}
                       onChange={(e) =>
                         handleStatusChange(item.id, e.target.value as DispatchItem["status"])
                       }
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded border focus:outline-none cursor-pointer ${STATUS_CONFIG[item.status].selectClass
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded border focus:outline-none cursor-pointer disabled:opacity-60 ${STATUS_CONFIG[item.status].selectClass
                         }`}
                     >
                       <option value="scheduled">Scheduled</option>
@@ -741,7 +967,7 @@ export default function AdminDispatchPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-0.5 text-xs">
+              <div className="flex items-center justify-between pt-0.5 text-xs gap-2">
                 <a
                   href={`tel:${item.phone}`}
                   className="font-bold text-red-600 hover:text-red-700 flex items-center gap-1"
@@ -749,15 +975,42 @@ export default function AdminDispatchPage() {
                   <Phone className="w-3.5 h-3.5" />
                   <span>{item.phone}</span>
                 </a>
-                <a
-                  href={`https://maps.google.com/?q=${encodeURIComponent(item.jobsiteAddress)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-2.5 py-1 bg-gray-100 hover:bg-yellow-50 text-gray-800 text-xs font-bold rounded border border-gray-300 inline-flex items-center gap-1"
-                >
-                  <MapPin className="w-3 h-3 text-red-600" />
-                  <span>Google Map</span>
-                </a>
+                <div className="inline-flex items-center gap-1.5">
+                  <a
+                    href={`https://maps.google.com/?q=${encodeURIComponent(item.jobsiteAddress)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 bg-gray-100 hover:bg-yellow-50 text-gray-800 hover:text-red-700 text-xs font-bold rounded border border-gray-300 inline-flex items-center gap-1.5"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-red-600" />
+                    <span>Map</span>
+                    <ExternalLink className="w-3 h-3 text-gray-400" />
+                  </a>
+                  <Link
+                    href={`/agreement/${encodeURIComponent(item.id)}`}
+                    target="_blank"
+                    title="View Agreement"
+                    className="p-1.5 bg-white text-gray-600 hover:text-blue-700 rounded border border-gray-300 inline-flex items-center"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setEditingDispatch({ ...item })}
+                    title="Edit Dispatch"
+                    className="p-1.5 bg-white text-gray-600 hover:text-yellow-800 rounded border border-gray-300 inline-flex items-center cursor-pointer"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDispatch(item)}
+                    title="Delete Dispatch"
+                    className="p-1.5 bg-white text-gray-500 hover:text-red-700 rounded border border-gray-300 inline-flex items-center cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -830,7 +1083,7 @@ export default function AdminDispatchPage() {
             {/* MODAL TOOLBAR */}
             <div className="p-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between gap-3">
               <div className="relative flex-1 max-w-sm">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   placeholder="Search hold ID, contractor, equipment..."
@@ -1067,7 +1320,7 @@ export default function AdminDispatchPage() {
                 <div>
                   <span className="text-gray-500 font-medium block">Manifest Date</span>
                   <span className="font-black text-gray-950 text-sm">
-                    {customDate || "Today (Nov 19, 2026)"}
+                    {customDate ? formatPhoenixLongDate(customDate) : `Today (${todayLong})`}
                   </span>
                 </div>
                 <div>
@@ -1238,6 +1491,156 @@ export default function AdminDispatchPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT DISPATCH SCHEDULE & NOTES MODAL */}
+      {editingDispatch && (
+        <div
+          className="fixed inset-0 z-50 bg-gray-900/60 flex items-center justify-center p-4"
+          onClick={() => setEditingDispatch(null)}
+        >
+          <div
+            className="bg-white border-2 border-yellow-500 rounded-xl max-w-lg w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-red-600 text-white px-5 py-3.5 flex items-center justify-between border-b-2 border-yellow-500">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-yellow-300 block">
+                  Dispatch {editingDispatch.id}
+                </span>
+                <h3 className="text-base font-black tracking-tight">
+                  {editingDispatch.customerName} — {editingDispatch.equipmentName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDispatch(null)}
+                className="p-1 text-white/80 hover:text-white rounded hover:bg-red-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDispatchEdit} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Scheduled Date</label>
+                  <input
+                    type="date"
+                    value={editingDispatch.scheduledDate}
+                    onChange={(e) =>
+                      setEditingDispatch({ ...editingDispatch, scheduledDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded font-semibold focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Return Date</label>
+                  <input
+                    type="date"
+                    value={editingDispatch.returnDate}
+                    onChange={(e) =>
+                      setEditingDispatch({ ...editingDispatch, returnDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded font-semibold focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Delivery Time Slot</label>
+                  <input
+                    type="text"
+                    value={editingDispatch.scheduledTime}
+                    onChange={(e) =>
+                      setEditingDispatch({ ...editingDispatch, scheduledTime: e.target.value })
+                    }
+                    placeholder="e.g. 07:00 AM"
+                    className="w-full px-3 py-2 border border-gray-300 rounded font-semibold focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Assigned Driver / Rig</label>
+                  <select
+                    value={editingDispatch.driver}
+                    onChange={(e) =>
+                      setEditingDispatch({ ...editingDispatch, driver: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded font-semibold bg-white focus:border-red-600 focus:outline-none cursor-pointer"
+                  >
+                    {!DRIVER_OPTIONS.includes(editingDispatch.driver) && (
+                      <option value={editingDispatch.driver}>{editingDispatch.driver}</option>
+                    )}
+                    {DRIVER_OPTIONS.map((drv) => (
+                      <option key={drv} value={drv}>
+                        {drv}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Jobsite Address</label>
+                <input
+                  type="text"
+                  value={editingDispatch.jobsiteAddress}
+                  onChange={(e) =>
+                    setEditingDispatch({ ...editingDispatch, jobsiteAddress: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-gray-300 rounded font-semibold focus:border-red-600 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Gate Codes / Operator Notes</label>
+                <textarea
+                  rows={3}
+                  value={editingDispatch.notes || ""}
+                  onChange={(e) =>
+                    setEditingDispatch({ ...editingDispatch, notes: e.target.value })
+                  }
+                  placeholder="Add gate code, contact person, pallet forks/attachment instructions..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded font-medium focus:border-red-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-gray-200 flex items-center justify-between gap-2">
+                <Link
+                  href={`/agreement/${encodeURIComponent(editingDispatch.id)}`}
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-red-600 hover:underline"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Open Digital Agreement</span>
+                </Link>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDispatch(null)}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold rounded text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingEdit ? "Saving..." : "Save Changes"}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

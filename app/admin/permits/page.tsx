@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   FileText,
   Upload,
@@ -34,6 +34,24 @@ export default function PermitPipelinePage() {
   const [selectedPermit, setSelectedPermit] = useState<PermitLead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("az_admin_permits_live");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setPermits(parsed);
+      }
+    } catch {}
+  }, []);
+
+  const persistPermits = (next: PermitLead[]) => {
+    setPermits(next);
+    try {
+      localStorage.setItem("az_admin_permits_live", JSON.stringify(next));
+    } catch {}
+  };
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -48,17 +66,100 @@ export default function PermitPipelinePage() {
   };
 
   const handleStatusChange = (id: string, newStatus: PermitLead["status"]) => {
-    setPermits((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, status: newStatus } : p))
-    );
+    const next = permits.map((p) => (p.id === id ? { ...p, status: newStatus } : p));
+    persistPermits(next);
     showNotification(`Permit ${id} marked as ${newStatus.toUpperCase()}`);
     if (selectedPermit && selectedPermit.id === id) {
       setSelectedPermit((prev) => (prev ? { ...prev, status: newStatus } : null));
     }
   };
 
-  const handleSimulateCsvUpload = () => {
-    showNotification("County Permits CSV parsed! Scored 3 new contractor excavation leads.");
+  const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        showNotification("CSV needs a header row and at least one permit row.");
+        return;
+      }
+
+      const splitCsvLine = (line: string) =>
+        line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((cell) =>
+          cell.trim().replace(/^"|"$/g, "").replace(/""/g, '"')
+        );
+
+      const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const findCol = (keywords: string[], fallbackIdx: number) => {
+        const idx = headers.findIndex((h) => keywords.some((k) => h.includes(k)));
+        return idx >= 0 ? idx : fallbackIdx;
+      };
+
+      const colPermit = findCol(["permit", "id", "number"], 0);
+      const colContractor = findCol(["contractor", "company", "applicant", "owner"], 1);
+      const colPhone = findCol(["phone", "tel"], 2);
+      const colEmail = findCol(["email"], 3);
+      const colAddress = findCol(["address", "site", "location"], 4);
+      const colCity = findCol(["city"], 5);
+      const colScope = findCol(["scope", "project", "type", "desc", "work"], 6);
+      const colVal = findCol(["val", "cost", "amount"], 7);
+      const colDate = findCol(["date", "issued"], 8);
+
+      const parsedLeads: PermitLead[] = lines.slice(1).map((line, i) => {
+        const cols = splitCsvLine(line);
+        const scope = cols[colScope] || "Site Excavation & Grading";
+        const lowerScope = scope.toLowerCase();
+        const contractor = cols[colContractor] || `Contractor #${i + 1}`;
+        const city = cols[colCity] || "Phoenix";
+
+        let recommendedEquipment = FLEET[0].name;
+        let matchScore = 88;
+        if (lowerScope.includes("water") || lowerScope.includes("dust") || lowerScope.includes("compact")) {
+          recommendedEquipment = FLEET[3].name;
+          matchScore = 95;
+        } else if (lowerScope.includes("haul") || lowerScope.includes("trailer")) {
+          recommendedEquipment = FLEET[4].name;
+          matchScore = 92;
+        } else if (lowerScope.includes("gate") || lowerScope.includes("tight") || lowerScope.includes("residen")) {
+          recommendedEquipment = FLEET[1].name;
+          matchScore = 94;
+        } else if (lowerScope.includes("landscap") || lowerScope.includes("farm") || lowerScope.includes("tractor")) {
+          recommendedEquipment = FLEET[2].name;
+          matchScore = 93;
+        } else if (lowerScope.includes("pool") || lowerScope.includes("trench") || lowerScope.includes("grad")) {
+          recommendedEquipment = FLEET[0].name;
+          matchScore = 96;
+        }
+
+        const permitNumber = cols[colPermit] || `MC-${Date.now().toString().slice(-5)}-${i + 1}`;
+        return {
+          id: `PMT-${permitNumber.replace(/[^a-zA-Z0-9-]/g, "")}`,
+          permitNumber,
+          issuedDate: cols[colDate] || new Date().toISOString().slice(0, 10),
+          contractorName: contractor,
+          phone: cols[colPhone] || "(707) 326-5592",
+          email: cols[colEmail] || "",
+          jobsiteAddress: cols[colAddress] || `${city}, AZ`,
+          city,
+          projectType: scope,
+          valuation: cols[colVal] || "$45,000",
+          recommendedEquipment,
+          matchScore,
+          aiPitchDraft: `Hi ${contractor}, saw your upcoming ${scope} permit in ${city}. We have a ${recommendedEquipment} ready in Cave Creek with $150 flat valley-wide delivery and fast 48-hr hold. Want rates for your project window?`,
+          status: "new",
+        };
+      });
+
+      const merged = [...parsedLeads, ...permits];
+      persistPermits(merged);
+      showNotification(`Imported ${parsedLeads.length} county permit leads from ${file.name}!`);
+    } catch {
+      showNotification("Failed to parse CSV file. Check comma formatting.");
+    } finally {
+      e.target.value = "";
+    }
   };
 
   // Filtered Permits
@@ -118,9 +219,17 @@ export default function PermitPipelinePage() {
             </span>
           </div>
 
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            onChange={handleCsvFileSelected}
+            className="hidden"
+          />
           <button
-            onClick={handleSimulateCsvUpload}
-            className="h-10 bg-red-600 hover:bg-red-700 text-white font-bold px-4 rounded text-xs border border-red-600 flex items-center gap-2 transition-colors shadow-xs"
+            type="button"
+            onClick={() => csvInputRef.current?.click()}
+            className="h-10 bg-red-600 hover:bg-red-700 text-white font-bold px-4 rounded text-xs border border-red-600 flex items-center gap-2 transition-colors shadow-xs cursor-pointer"
           >
             <Upload className="w-4 h-4 text-yellow-300" />
             <span>Upload County CSV</span>
@@ -133,7 +242,7 @@ export default function PermitPipelinePage() {
         <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 flex-1">
           {/* SEARCH */}
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search permit #, contractor, city, project..."
