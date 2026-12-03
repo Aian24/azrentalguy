@@ -41,9 +41,23 @@ export default function ReviewBoosterPage() {
       } catch {}
 
       try {
-        const res = await fetch("/api/dispatch", { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
+        const [resDispatch, resReviews] = await Promise.all([
+          fetch("/api/dispatch", { cache: "no-store" }),
+          fetch("/api/reviews", { cache: "no-store" }),
+        ]);
+
+        if (resReviews.ok) {
+          const revData = await resReviews.json();
+          if (revData?.statuses) {
+            savedStatusMap = { ...savedStatusMap, ...revData.statuses };
+            try {
+              localStorage.setItem("az_admin_review_statuses", JSON.stringify(savedStatusMap));
+            } catch {}
+          }
+        }
+
+        if (resDispatch.ok) {
+          const data = await resDispatch.json();
           const completed: DispatchItem[] = (data.dispatches || []).filter(
             (d: DispatchItem) => d.status === "completed"
           );
@@ -90,14 +104,26 @@ export default function ReviewBoosterPage() {
       )
     );
 
+    const dispatchId = `AZR-${item.id.replace(/^REV-/, "")}`;
+
     try {
-      const dispatchId = `AZR-${item.id.replace(/^REV-/, "")}`;
       const raw = localStorage.getItem("az_admin_review_statuses");
       const map = raw ? JSON.parse(raw) : {};
       map[dispatchId] = { queueStatus: "sent", sentAt: timestamp };
       map[item.id] = { queueStatus: "sent", sentAt: timestamp };
       localStorage.setItem("az_admin_review_statuses", JSON.stringify(map));
     } catch {}
+
+    fetch("/api/reviews", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: item.id,
+        dispatchId,
+        queueStatus: "sent",
+        sentAt: timestamp,
+      }),
+    }).catch(() => {});
 
     // Launch native SMS composer with pre-filled template if phone is present
     const filledSms = templateText

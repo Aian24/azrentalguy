@@ -312,6 +312,30 @@ export default function RentalDashboardPage() {
     showToast("Exported invoices to CSV!");
   };
 
+  const handleExportUtilizationCSV = () => {
+    const headers = "Equipment ID,Machine Name,Category,Daily Rate,Weekly Rate,Bookings Count,Active/Dispatched,Logged Revenue ($)\n";
+    const rows = FLEET.map((unit) => {
+      const unitBookings = rawBookings.filter((b) => b.equipmentId === unit.id);
+      const unitDispatches = dispatches.filter(
+        (d) => d.equipmentId === unit.id && (d.status === "on-site" || d.status === "dispatched")
+      );
+      const revenue = unitBookings.reduce(
+        (sum, b) => sum + Number(b.totalAmount || b.quotedAmount || 0),
+        0
+      );
+      return `"${unit.id}","${unit.name}","${unit.category}",${unit.dailyRate},${unit.weeklyRate},${unitBookings.length},${unitDispatches.length},${revenue.toFixed(2)}`;
+    }).join("\n");
+
+    const blob = new Blob([headers + rows], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `azrentalguy-utilization-report.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Exported fleet utilization & revenue report!");
+  };
+
   return (
     <div className="space-y-6 font-sans text-gray-900 pb-16 relative">
       {/* TOAST */}
@@ -341,16 +365,24 @@ export default function RentalDashboardPage() {
               <button
                 key={range}
                 onClick={() => setTimeRange(range)}
-                className={`h-full px-3 rounded transition-all duration-150 uppercase ${
-                  timeRange === range
+                className={`h-full px-3 rounded transition-all duration-150 uppercase ${timeRange === range
                     ? "bg-red-600 text-white shadow-xs"
                     : "text-gray-600 hover:text-gray-950"
-                }`}
+                  }`}
               >
                 {range}
               </button>
             ))}
           </div>
+
+          <button
+            onClick={handleExportUtilizationCSV}
+            className="h-10 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 font-bold px-3 rounded text-xs flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+            title="Export machine utilization & revenue report CSV"
+          >
+            <Download className="w-3.5 h-3.5 text-red-600" />
+            <span className="hidden sm:inline">Fleet Report</span>
+          </button>
 
           <button
             onClick={() => {
@@ -380,11 +412,10 @@ export default function RentalDashboardPage() {
         {/* REVENUE */}
         <div
           onClick={() => setActiveMetric("revenue")}
-          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${
-            activeMetric === "revenue"
+          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${activeMetric === "revenue"
               ? "border-red-600 bg-red-50/20 shadow-sm"
               : "border-gray-200 hover:border-red-400"
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between text-sm text-gray-600 font-bold">
             <span>Total Revenue</span>
@@ -402,11 +433,10 @@ export default function RentalDashboardPage() {
         {/* BOOKINGS */}
         <div
           onClick={() => setActiveMetric("bookings")}
-          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${
-            activeMetric === "bookings"
+          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${activeMetric === "bookings"
               ? "border-yellow-500 bg-yellow-50/30 shadow-sm"
               : "border-gray-200 hover:border-yellow-400"
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between text-sm text-gray-600 font-bold">
             <span>Active Bookings</span>
@@ -423,11 +453,10 @@ export default function RentalDashboardPage() {
         {/* QUOTES */}
         <div
           onClick={() => setActiveMetric("quotes")}
-          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${
-            activeMetric === "quotes"
+          className={`bg-white border-2 p-4 rounded-lg cursor-pointer transition-all duration-200 hover:-translate-y-1.5 hover:shadow-lg active:scale-[0.98] ${activeMetric === "quotes"
               ? "border-red-600 bg-red-50/20 shadow-sm"
               : "border-gray-200 hover:border-red-400"
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between text-sm text-gray-600 font-bold">
             <span>Instant Quotes</span>
@@ -485,8 +514,8 @@ export default function RentalDashboardPage() {
                 {activeMetric === "revenue"
                   ? "Daily Rental Revenue ($)"
                   : activeMetric === "bookings"
-                  ? "Confirmed Machine Bookings"
-                  : "Instant Price Quotes Generated"}
+                    ? "Confirmed Machine Bookings"
+                    : "Instant Price Quotes Generated"}
               </span>
               <span className="text-xs font-bold bg-red-100 text-red-800 px-2 py-0.5 rounded">
                 Hover to Inspect
@@ -498,31 +527,28 @@ export default function RentalDashboardPage() {
           <div className="flex items-center gap-1.5 bg-gray-100 p-1 rounded text-xs font-bold border border-gray-200">
             <button
               onClick={() => setActiveMetric("revenue")}
-              className={`px-3 py-1.5 rounded transition-all duration-150 ${
-                activeMetric === "revenue"
+              className={`px-3 py-1.5 rounded transition-all duration-150 ${activeMetric === "revenue"
                   ? "bg-red-600 text-white shadow-xs"
                   : "text-gray-700 hover:text-gray-950"
-              }`}
+                }`}
             >
               Revenue
             </button>
             <button
               onClick={() => setActiveMetric("bookings")}
-              className={`px-3 py-1.5 rounded transition-all duration-150 ${
-                activeMetric === "bookings"
+              className={`px-3 py-1.5 rounded transition-all duration-150 ${activeMetric === "bookings"
                   ? "bg-red-600 text-white shadow-xs"
                   : "text-gray-700 hover:text-gray-950"
-              }`}
+                }`}
             >
               Bookings
             </button>
             <button
               onClick={() => setActiveMetric("quotes")}
-              className={`px-3 py-1.5 rounded transition-all duration-150 ${
-                activeMetric === "quotes"
+              className={`px-3 py-1.5 rounded transition-all duration-150 ${activeMetric === "quotes"
                   ? "bg-red-600 text-white shadow-xs"
                   : "text-gray-700 hover:text-gray-950"
-              }`}
+                }`}
             >
               Quotes
             </button>
@@ -543,8 +569,8 @@ export default function RentalDashboardPage() {
               {activeMetric === "revenue"
                 ? `$${currentItem.rev.toLocaleString()}`
                 : activeMetric === "bookings"
-                ? `${currentItem.bookings} bookings`
-                : `${currentItem.quotes} quotes`}
+                  ? `${currentItem.bookings} bookings`
+                  : `${currentItem.quotes} quotes`}
             </span>
             {currentItem.rev > 0 && (
               <span className="bg-red-600 text-white text-[10px] px-1.5 py-0.2 rounded font-black uppercase">
@@ -747,11 +773,10 @@ export default function RentalDashboardPage() {
 
                     {/* STATUS BADGE - MOBILE RIGHT POSITION */}
                     <span
-                      className={`sm:hidden text-[10px] font-black px-2 py-0.5 rounded shrink-0 border ${
-                        isOnJobsite
+                      className={`sm:hidden text-[10px] font-black px-2 py-0.5 rounded shrink-0 border ${isOnJobsite
                           ? "bg-red-600 text-white border-red-600"
                           : "bg-yellow-100 text-yellow-950 border-yellow-300"
-                      }`}
+                        }`}
                     >
                       {isOnJobsite ? "On Jobsite" : "In Yard"}
                     </span>
@@ -770,11 +795,10 @@ export default function RentalDashboardPage() {
 
                     {/* STATUS BADGE - DESKTOP */}
                     <span
-                      className={`hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded shrink-0 border ${
-                        isOnJobsite
+                      className={`hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded shrink-0 border ${isOnJobsite
                           ? "bg-red-600 text-white border-red-600"
                           : "bg-yellow-50 text-yellow-800 border-yellow-300"
-                      }`}
+                        }`}
                     >
                       {isOnJobsite ? "On Jobsite" : "In Yard"}
                     </span>
@@ -973,11 +997,10 @@ export default function RentalDashboardPage() {
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <span
-                      className={`text-xs font-bold px-2 py-0.5 rounded ${
-                        inv.status === "Paid"
+                      className={`text-xs font-bold px-2 py-0.5 rounded ${inv.status === "Paid"
                           ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
                           : "bg-yellow-100 text-yellow-900 border border-yellow-300"
-                      }`}
+                        }`}
                     >
                       {inv.status}
                     </span>
@@ -1016,11 +1039,10 @@ export default function RentalDashboardPage() {
                     ${(inv.amount || 0).toLocaleString()}
                   </div>
                   <span
-                    className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded border ${
-                      inv.status === "Paid"
+                    className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded border ${inv.status === "Paid"
                         ? "bg-emerald-100 text-emerald-800 border-emerald-300"
                         : "bg-yellow-100 text-yellow-900 border border-yellow-300"
-                    }`}
+                      }`}
                   >
                     {inv.status}
                   </span>

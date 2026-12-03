@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { CalendarCheck, Tag, ShieldAlert, ChevronLeft, ChevronRight, Maximize2, X } from "lucide-react";
 import ScrollReveal from "@/components/ScrollReveal";
+import { FLEET, EquipmentItem, getStoredFleet, fetchLiveFleet } from "@/lib/fleet";
 
 interface MachineItem {
   id: string;
@@ -20,104 +21,76 @@ interface MachineItem {
 }
 
 export default function EquipmentCatalog() {
-  const machines: MachineItem[] = [
-    {
-      id: "cat-259d3",
-      name: "CAT 259D3 Compact Track Loader",
-      shortName: "CAT 259D3",
-      subtitle: "Powerful, versatile, and ready for your toughest jobs. Perfect for landscaping and grading.",
-      category: "Track Loader",
-      images: [
-        "/images/cat-ontrailer.webp",
-        "/images/cat-front.webp",
-        "/images/cat-side.webp",
-        "/images/cat-back.webp",
-      ],
-      keySpecs: [
-        { label: "Engine", val: "74.3 HP Turbo Diesel" },
-        { label: "Operating Weight", val: "8,987 lbs (2,010 lb ROC)" },
-        { label: "Operating Hours", val: "8h/d • 40h/w • 160h/mo" },
-      ],
-      daily: 450,
-      weekly: 1300,
-      monthly: 3150,
-      requiresAZ811: true,
-    },
-    {
-      id: "cat-226d3",
-      name: "2021 Cat 226D3 Skid Steer Loader",
-      shortName: "Cat 226D3",
-      subtitle: "Enclosed cab model with AC & stereo. Compact radial-lift skid steer.",
-      category: "Skid Steer",
-      images: [
-        "/images/equipments/2021 Cat 226D3/1.jpg",
-        "/images/equipments/2021 Cat 226D3/2.jpg",
-        "/images/equipments/2021 Cat 226D3/3.jpg",
-        "/images/equipments/2021 Cat 226D3/4.jpg",
-        "/images/equipments/2021 Cat 226D3/5.jpg",
-      ],
-      keySpecs: [
-        { label: "Engine", val: "Cat C2.2 Diesel (67 HP)" },
-        { label: "Capacity (ROC)", val: "1,550 lbs (1,650 w/ wt)" },
-        { label: "Operating Weight", val: "5,850 lbs" },
-      ],
-      daily: 275,
-      weekly: 1000,
-      monthly: 1650,
-      requiresAZ811: true,
-    },
-    {
-      id: "jd-4044m",
-      name: "2021 John Deere 4044M",
-      shortName: "John Deere 4044M",
-      subtitle: "With loader bucket and grapple attachments. Perfect for landscaping or farm work.",
-      category: "Utility Tractor",
-      images: ["/images/jd-4044.webp"],
-      keySpecs: [
-        { label: "Horsepower", val: "44 HP Yanmar Diesel" },
-        { label: "Drivetrain", val: "Hydrostatic 4WD" },
-        { label: "Operating Hours", val: "8h/d • 40h/w • 160h/mo" },
-      ],
-      daily: 300,
-      weekly: 1000,
-      monthly: 1700,
-      requiresAZ811: false,
-    },
-    {
-      id: "wt5c",
-      name: "Multi-quip WT5C 500-gallon water trailer",
-      shortName: "WT5C Water Trailer",
-      subtitle: "Dust control, compaction, general water hauling.",
-      category: "Water Trailer",
-      images: ["/images/water-trailer.webp"],
-      keySpecs: [
-        { label: "Tank Capacity", val: "500-Gal Poly Tank" },
-        { label: "Centrifugal Pump", val: "Honda Pump (158 GPM)" },
-        { label: "Hours / Miles", val: "Unlimited Hours" },
-      ],
-      daily: 150,
-      weekly: 450,
-      monthly: 1000,
-      requiresAZ811: false,
-    },
-    {
-      id: "load-trail",
-      name: "2025 Load Trail Gooseneck Deckover Trailer",
-      shortName: "Load Trail Trailer",
-      subtitle: "26 ft overall length with hydraulic tilt deck. Tandem 10K axles with electric brakes.",
-      category: "Heavy Trailer",
-      images: ["/images/load-trail-gooseneck.webp", "/images/cat-ontrailer.webp"],
-      keySpecs: [
-        { label: "Coupler", val: "2-5/16\" Gooseneck (30K Rated)" },
-        { label: "Axles & GVWR", val: "Tandem 10K (20,000 lbs)" },
-        { label: "Tilt Deck", val: "Hydraulic Tilt with Remote" },
-      ],
-      daily: 175,
-      weekly: 700,
-      monthly: 2300,
-      requiresAZ811: false,
-    },
-  ];
+  const defaultMachines: MachineItem[] = FLEET.map((f) => ({
+    id: f.id,
+    name: f.name,
+    shortName:
+      f.id === "cat-259d3"
+        ? "CAT 259D3"
+        : f.id === "cat-226d3"
+        ? "Cat 226D3"
+        : f.id === "jd-4044m"
+        ? "John Deere 4044M"
+        : f.id === "wt5c"
+        ? "WT5C Water Trailer"
+        : f.id === "load-trail"
+        ? "Load Trail Trailer"
+        : f.name.split(" ").slice(0, 3).join(" "),
+    subtitle: f.tagline || f.description,
+    category: f.category,
+    images: f.images && f.images.length > 0 ? f.images : [f.imageUrl],
+    keySpecs: [
+      { label: "Engine", val: f.engineSpecs.split("(")[0].trim() },
+      { label: "Weight / Cap", val: f.operatingWeight.split("•")[0].trim() },
+      { label: "Hours / Miles", val: f.includedHours },
+    ],
+    daily: f.dailyRate,
+    weekly: f.weeklyRate,
+    monthly: f.monthlyRate,
+    requiresAZ811: f.requiresAZ811,
+  }));
+
+  const [machines, setMachines] = useState<MachineItem[]>(defaultMachines);
+
+  useEffect(() => {
+    const mapItems = (list: EquipmentItem[]): MachineItem[] =>
+      list.map((f) => ({
+        id: f.id,
+        name: f.name,
+        shortName:
+          f.id === "cat-259d3"
+            ? "CAT 259D3"
+            : f.id === "cat-226d3"
+            ? "Cat 226D3"
+            : f.id === "jd-4044m"
+            ? "John Deere 4044M"
+            : f.id === "wt5c"
+            ? "WT5C Water Trailer"
+            : f.id === "load-trail"
+            ? "Load Trail Trailer"
+            : f.name.split(" ").slice(0, 3).join(" "),
+        subtitle: f.tagline || f.description,
+        category: f.category,
+        images: f.images && f.images.length > 0 ? f.images : [f.imageUrl],
+        keySpecs: [
+          { label: "Engine", val: f.engineSpecs.split("(")[0].trim() },
+          { label: "Weight / Cap", val: f.operatingWeight.split("•")[0].trim() },
+          { label: "Hours / Miles", val: f.includedHours },
+        ],
+        daily: f.dailyRate,
+        weekly: f.weeklyRate,
+        monthly: f.monthlyRate,
+        requiresAZ811: f.requiresAZ811,
+      }));
+
+    setMachines(mapItems(getStoredFleet()));
+    fetchLiveFleet().then((live) => {
+      if (live && live.length > 0) setMachines(mapItems(live));
+    });
+    const sync = () => setMachines(mapItems(getStoredFleet()));
+    window.addEventListener("az_fleet_updated", sync);
+    return () => window.removeEventListener("az_fleet_updated", sync);
+  }, []);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedTier, setSelectedTier] = useState<"daily" | "weekly" | "monthly">("weekly");

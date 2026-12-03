@@ -1,100 +1,61 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Check, Truck, Clock, ShieldCheck, Fuel, Tag, ArrowRight } from "lucide-react";
 import ScrollReveal from "@/components/ScrollReveal";
+import { FLEET, EquipmentItem, getStoredFleet, fetchLiveFleet } from "@/lib/fleet";
+import { getStoredSettings, AppSettings, DEFAULT_APP_SETTINGS } from "@/lib/settings";
 
 export default function PricingSection() {
   const [activeTier, setActiveTier] = useState<"daily" | "weekly" | "monthly">("weekly");
   const [activeCategory, setActiveCategory] = useState<"machinery" | "trailers" | "all">("machinery");
+  const [fleetList, setFleetList] = useState<EquipmentItem[]>(FLEET);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
 
-  const priceCards = [
-    {
-      id: "cat-259d3",
-      name: "CAT 259D3 Compact Track Loader",
-      category: "Track Loader",
-      isTrailer: false,
-      daily: 450,
-      weekly: 1300,
-      monthly: 3150,
-      hours: "8h / 40h / 160h included",
-      popular: true,
-      features: [
-        "74.3 HP Turbo Diesel Engine",
-        "2,010 lb ROC (8,987 lb Operating Weight)",
-        "Overtime Rate: $75.00 / hour",
-        "Pallet Forks Available (+$50/d, +$100/w)",
-      ],
-    },
-    {
-      id: "jd-4044m",
-      name: "2021 John Deere 4044M",
-      category: "Utility Tractor",
-      isTrailer: false,
-      daily: 300,
-      weekly: 1000,
-      monthly: 1700,
-      hours: "8h / 40h / 160h included",
-      popular: false,
-      features: [
-        "44 HP Yanmar Diesel Engine",
-        "Hydrostatic 4WD with Differential Lock",
-        "Loader Bucket & Grapple Included",
-        "Gannon Box Scraper Available (+$50/d)",
-      ],
-    },
-    {
-      id: "cat-226d3",
-      name: "2021 Cat 226D3 Skid Steer Loader",
-      category: "Skid Steer",
-      isTrailer: false,
-      daily: 275,
-      weekly: 1000,
-      monthly: 1650,
-      hours: "8h / 40h / 160h included",
-      popular: false,
-      features: [
-        "Enclosed Cab with AC & Stereo",
-        "Cat C2.2 Diesel Engine (67 HP)",
-        "1,550 lb Rated Operating Capacity",
-        "Compact Radial Lift for Tight Spaces",
-      ],
-    },
-    {
-      id: "wt5c",
-      name: "Multi-quip WT5C 500-gallon water trailer",
-      category: "Water Trailer",
-      isTrailer: true,
-      daily: 150,
-      weekly: 450,
-      monthly: 1000,
-      hours: "Unlimited Operating Hours",
-      popular: false,
-      features: [
-        "500-Gallon Poly Storage Tank",
-        "Honda Centrifugal Pump (158 GPM)",
-        "Rear Spray Bar, Hose & Washdown",
-        "DOT Highway Approved Dual Axles",
-      ],
-    },
-    {
-      id: "load-trail",
-      name: "2025 Load Trail Gooseneck Deckover Trailer",
-      category: "Heavy Trailer",
-      isTrailer: true,
-      daily: 175,
-      weekly: 700,
-      monthly: 2300,
-      hours: "Unlimited Miles & Hours",
-      popular: false,
-      features: [
-        "26 ft Deck with Hydraulic Tilt",
-        "Tandem 10,000 lb Dexter Axles (20k GVWR)",
-        "2-5/16\" Gooseneck Ball (30K Rated)",
-        "16 Heavy Tie-Down D-Rings",
-      ],
-    },
-  ];
+  useEffect(() => {
+    setFleetList(getStoredFleet());
+    setSettings(getStoredSettings());
+    fetchLiveFleet().then((live) => {
+      if (live && live.length > 0) setFleetList(live);
+    });
+
+    const syncFleet = () => setFleetList(getStoredFleet());
+    const syncSettings = () => setSettings(getStoredSettings());
+    window.addEventListener("az_fleet_updated", syncFleet);
+    window.addEventListener("storage", syncFleet);
+    window.addEventListener("app_settings_updated", syncSettings);
+    return () => {
+      window.removeEventListener("az_fleet_updated", syncFleet);
+      window.removeEventListener("storage", syncFleet);
+      window.removeEventListener("app_settings_updated", syncSettings);
+    };
+  }, []);
+
+  const priceCards = fleetList.map((m) => {
+    const isTrailer =
+      m.category === "Heavy Trailer" ||
+      m.category === "Water Trailer" ||
+      m.category.toLowerCase().includes("trailer");
+    const defaultFeatures: string[] = [];
+    if (m.engineSpecs) defaultFeatures.push(m.engineSpecs);
+    if (m.operatingWeight) defaultFeatures.push(m.operatingWeight);
+    if (m.keyFeatures && m.keyFeatures.length > 0) {
+      defaultFeatures.push(...m.keyFeatures.slice(0, 2));
+    }
+
+    return {
+      id: m.id,
+      name: m.name,
+      category: m.category,
+      isTrailer,
+      daily: Number(m.dailyRate),
+      weekly: Number(m.weeklyRate),
+      monthly: Number(m.monthlyRate),
+      hours: m.includedHours || (isTrailer ? "Unlimited Hours" : "8h / 40h / 160h included"),
+      popular: m.id === "cat-259d3",
+      features: defaultFeatures.slice(0, 4),
+    };
+  });
 
   const filteredCards = priceCards.filter((card) => {
     if (activeCategory === "machinery") return !card.isTrailer;
@@ -335,7 +296,7 @@ export default function PricingSection() {
           <div className="rounded-2xl p-5 bg-slate-50 border-2 border-slate-200 text-center flex flex-wrap justify-around items-center gap-4 text-xs font-bold text-gray-700">
             <div className="flex items-center gap-2">
               <Truck className="w-4 h-4 text-red-600 shrink-0" />
-              <span>$150 Flat Valley-Wide Delivery &amp; Pickup</span>
+              <span>${settings.deliveryFee} Flat Valley-Wide Delivery &amp; Pickup</span>
             </div>
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-yellow-600 shrink-0" />
@@ -343,7 +304,7 @@ export default function PricingSection() {
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Optional 10% Zero-Deductible Damage Waiver</span>
+              <span>Optional {settings.waiverRate}% Zero-Deductible Damage Waiver</span>
             </div>
           </div>
         </ScrollReveal>

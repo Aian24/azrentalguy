@@ -122,6 +122,17 @@ export default function Navbar() {
                 </a>
               );
             })}
+            <Link
+              href="/track"
+              className={`relative py-2 text-xs sm:text-sm font-black uppercase tracking-wider transition-colors inline-block cursor-pointer select-none ${
+                pathname === "/track" ? "text-red-600" : "text-gray-800 hover:text-red-600"
+              }`}
+            >
+              <span>Track Hold</span>
+              {pathname === "/track" && (
+                <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-red-600 rounded-full" />
+              )}
+            </Link>
           </nav>
 
           {/* DESKTOP ACTIONS */}
@@ -175,6 +186,15 @@ export default function Navbar() {
                 </a>
               );
             })}
+            <Link
+              href="/track"
+              onClick={() => setMobileMenuOpen(false)}
+              className={`px-3 py-3 text-sm font-black uppercase tracking-wider flex items-center justify-between border-b border-gray-100 cursor-pointer ${
+                pathname === "/track" ? "text-red-600" : "text-gray-800 hover:text-red-600"
+              }`}
+            >
+              <span>Track Hold / Status</span>
+            </Link>
           </div>
 
           <div className="mt-4 pt-3 flex flex-col gap-2.5">

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FLEET, EquipmentItem, getStoredFleet } from "@/lib/fleet";
+import Link from "next/link";
+import { FLEET, EquipmentItem, getStoredFleet, fetchLiveFleet } from "@/lib/fleet";
 import {
   CalendarCheck,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   X,
   Camera,
   CheckCircle2,
+  FileText,
 } from "lucide-react";
 import ScrollReveal from "@/components/ScrollReveal";
 
@@ -19,9 +21,12 @@ export default function HomeFleetShowcase() {
   const [visibleCount, setVisibleCount] = useState(2);
   const [fleetList, setFleetList] = useState<EquipmentItem[]>(FLEET);
 
-  // Sync with stored fleet updates from admin manager
+  // Sync with stored fleet updates from admin manager & MariaDB
   useEffect(() => {
     setFleetList(getStoredFleet());
+    fetchLiveFleet().then((live) => {
+      if (live && live.length > 0) setFleetList(live);
+    });
     const handleSync = () => {
       setFleetList(getStoredFleet());
     };
@@ -334,16 +339,24 @@ export default function HomeFleetShowcase() {
                         </div>
                       </div>
 
-                      {/* BOTTOM ACTION BUTTON - FULL WIDTH */}
-                      <div className="mt-4 pt-3 border-t border-slate-200/80">
+                      {/* BOTTOM ACTION BUTTONS */}
+                      <div className="mt-4 pt-3 border-t border-slate-200/80 flex items-center gap-2.5">
                         <a
                           href="#Booknow"
                           onClick={(e) => handleSelectAndScroll(e, machine.id)}
-                          className="btn-red w-full py-3 px-4 rounded-xl text-center text-xs sm:text-sm font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-sm hover:scale-101 transition-all cursor-pointer whitespace-nowrap"
+                          className="btn-red flex-1 py-3 px-4 rounded-xl text-center text-xs sm:text-sm font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-sm hover:scale-101 transition-all cursor-pointer whitespace-nowrap"
                         >
                           <CalendarCheck className="w-4 h-4 text-white" />
                           <span>Book Now</span>
                         </a>
+                        <Link
+                          href={`/equipment/${machine.slug || machine.id}`}
+                          className="py-3 px-3.5 rounded-xl bg-white hover:bg-slate-100 text-gray-900 border-2 border-slate-200 hover:border-gray-900 text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0"
+                          title={`View full specs for ${machine.name}`}
+                        >
+                          <FileText className="w-3.5 h-3.5 text-red-600" />
+                          <span>Specs</span>
+                        </Link>
                       </div>
                     </div>
                   </div>

@@ -67,6 +67,16 @@ export default function Footer() {
                 </a>
               </li>
               <li>
+                <Link href="/track" className="hover:text-red-600 transition-colors">
+                  Track Reservation Status
+                </Link>
+              </li>
+              <li>
+                <Link href="/service-area" className="hover:text-red-600 transition-colors">
+                  Delivery Zones &amp; Towing Guide
+                </Link>
+              </li>
+              <li>
                 <a href="/#Contact" className="hover:text-red-600 transition-colors">
                   Contact Us
                 </a>
@@ -99,6 +109,16 @@ export default function Footer() {
                 >
                   <FileText className="w-4 h-4 text-red-600" />
                   <span>Digital Rental Agreement (Sample)</span>
+                </Link>
+              </li>
+              <li>
+                <Link href="/terms" className="hover:text-red-600 font-bold text-gray-800 transition-colors">
+                  Rental Terms &amp; Conditions
+                </Link>
+              </li>
+              <li>
+                <Link href="/privacy" className="hover:text-red-600 font-bold text-gray-800 transition-colors">
+                  Privacy Policy
                 </Link>
               </li>
               <li>Operating Hours: 8h/day, 40h/wk, 160h/mo</li>

@@ -37,19 +37,36 @@ export default function PermitPipelinePage() {
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("az_admin_permits_live");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setPermits(parsed);
-      }
-    } catch {}
+    const loadPermits = async () => {
+      try {
+        const res = await fetch("/api/permits", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.permits) && data.permits.length > 0) {
+            setPermits(data.permits);
+            localStorage.setItem("az_admin_permits_live", JSON.stringify(data.permits));
+            return;
+          }
+        }
+      } catch {}
+
+      try {
+        const saved = localStorage.getItem("az_admin_permits_live");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setPermits(parsed);
+        }
+      } catch {}
+    };
+
+    loadPermits();
   }, []);
 
   const persistPermits = (next: PermitLead[]) => {
     setPermits(next);
     try {
       localStorage.setItem("az_admin_permits_live", JSON.stringify(next));
+      window.dispatchEvent(new Event("admin_data_updated"));
     } catch {}
   };
 
@@ -68,6 +85,11 @@ export default function PermitPipelinePage() {
   const handleStatusChange = (id: string, newStatus: PermitLead["status"]) => {
     const next = permits.map((p) => (p.id === id ? { ...p, status: newStatus } : p));
     persistPermits(next);
+    fetch("/api/permits", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status: newStatus }),
+    }).catch(() => {});
     showNotification(`Permit ${id} marked as ${newStatus.toUpperCase()}`);
     if (selectedPermit && selectedPermit.id === id) {
       setSelectedPermit((prev) => (prev ? { ...prev, status: newStatus } : null));
@@ -154,6 +176,11 @@ export default function PermitPipelinePage() {
 
       const merged = [...parsedLeads, ...permits];
       persistPermits(merged);
+      await fetch("/api/permits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsedLeads),
+      }).catch(() => {});
       showNotification(`Imported ${parsedLeads.length} county permit leads from ${file.name}!`);
     } catch {
       showNotification("Failed to parse CSV file. Check comma formatting.");

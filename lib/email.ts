@@ -178,3 +178,113 @@ export async function sendExecutiveNotification(params: {
     }
   });
 }
+
+/**
+ * Sends a clean booking hold or signed-contract confirmation email directly to the renter
+ * when they provide a valid email address during checkout.
+ */
+export async function sendCustomerConfirmationEmail(params: {
+  bookingId: string;
+  customerName: string;
+  customerEmail: string;
+  equipmentName: string;
+  startDate: string;
+  endDate: string;
+  jobsiteAddress: string;
+  totalAmount: number;
+  isSigned?: boolean;
+  auditHash?: string;
+}): Promise<{ success: boolean }> {
+  const email = (params.customerEmail || "").trim();
+  if (!email || !email.includes("@")) {
+    return { success: false };
+  }
+
+  const baseUrl = "https://azrentalguy.com";
+  const agreementUrl = `${baseUrl}/agreement/${encodeURIComponent(params.bookingId)}`;
+  const trackUrl = `${baseUrl}/track?ref=${encodeURIComponent(params.bookingId)}`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #F8FAFC; margin: 0; padding: 24px; }
+        .card { max-width: 600px; margin: 0 auto; background: #FFFFFF; border-radius: 16px; border: 2px solid #E2E8F0; overflow: hidden; }
+        .header { background: #0F172A; padding: 24px; text-align: center; border-bottom: 4px solid #CA021E; }
+        .header h1 { color: #FFFFFF; font-size: 20px; font-weight: 900; margin: 0; }
+        .header p { color: #E5A919; font-size: 12px; font-weight: 800; margin: 6px 0 0 0; text-transform: uppercase; }
+        .body { padding: 28px; color: #0F172A; font-size: 14px; line-height: 1.5; }
+        .summary { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 12px; padding: 16px; margin: 18px 0; }
+        .btn { display: inline-block; background: #CA021E; color: #FFFFFF !important; text-decoration: none; font-weight: 800; font-size: 13px; padding: 12px 22px; border-radius: 10px; text-transform: uppercase; margin-right: 8px; }
+        .btn-alt { display: inline-block; background: #E5A919; color: #0F172A !important; text-decoration: none; font-weight: 800; font-size: 13px; padding: 12px 22px; border-radius: 10px; text-transform: uppercase; }
+        .footer { background: #F8FAFC; padding: 16px 24px; border-top: 1px solid #E2E8F0; font-size: 12px; color: #64748B; text-align: center; }
+      </style>
+    </head>
+    <body>
+      <div class="card">
+        <div class="header">
+          <h1>AZ RENTAL GUY • J-BONE INDUSTRIES LLC</h1>
+          <p>${params.isSigned ? "Signed Rental Contract Confirmation" : "48-Hour Equipment Hold Confirmed"}</p>
+        </div>
+        <div class="body">
+          <p>Hi <strong>${params.customerName}</strong>,</p>
+          <p>${
+            params.isSigned
+              ? "Thank you for ratifying your digital rental agreement. Your machine schedule and audit certificate are locked below."
+              : "Your 48-hour equipment reservation hold has been received. Sign your digital rental agreement anytime using the button below to lock in dispatch."
+          }</p>
+          <div class="summary">
+            <p style="margin: 4px 0;"><strong>Reference ID:</strong> ${params.bookingId}</p>
+            <p style="margin: 4px 0;"><strong>Equipment:</strong> ${params.equipmentName}</p>
+            <p style="margin: 4px 0;"><strong>Rental Dates:</strong> ${params.startDate} to ${params.endDate}</p>
+            <p style="margin: 4px 0;"><strong>Jobsite Address:</strong> ${params.jobsiteAddress}</p>
+            <p style="margin: 4px 0;"><strong>Estimated Total:</strong> $${params.totalAmount.toLocaleString()}</p>
+            ${params.auditHash ? `<p style="margin: 6px 0 0 0; font-size: 11px; color: #475569; word-break: break-all;"><strong>SHA-256 Seal:</strong> ${params.auditHash}</p>` : ""}
+          </div>
+          <p style="margin-top: 20px;">
+            <a href="${agreementUrl}" class="btn">${params.isSigned ? "View Signed Agreement" : "Sign Rental Agreement"}</a>
+            <a href="${trackUrl}" class="btn-alt">Track Reservation</a>
+          </p>
+        </div>
+        <div class="footer">
+          Questions or urgent delivery changes? Call Dispatch at <strong>${COMPANY_INFO.phone}</strong> • ${COMPANY_INFO.email}
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return new Promise((resolve) => {
+    try {
+      const emailPayload = [
+        `To: ${email}`,
+        `From: "AZ Rental Guy Dispatch" <no-reply@azrentalguy.com>`,
+        `Reply-To: ${COMPANY_INFO.email}`,
+        `Subject: ${params.isSigned ? "Signed Rental Agreement" : "48-Hr Hold Confirmed"} #${params.bookingId} - AZ Rental Guy`,
+        `MIME-Version: 1.0`,
+        `Content-Type: text/html; charset=UTF-8`,
+        ``,
+        html,
+      ].join("\r\n");
+
+      const proc = exec("/usr/sbin/sendmail -t", (error) => {
+        if (error) {
+          resolve({ success: false });
+        } else {
+          resolve({ success: true });
+        }
+      });
+
+      if (proc.stdin) {
+        proc.stdin.write(emailPayload);
+        proc.stdin.end();
+      } else {
+        resolve({ success: false });
+      }
+    } catch {
+      resolve({ success: false });
+    }
+  });
+}

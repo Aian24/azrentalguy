@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { FLEET, COMPANY_INFO, EquipmentItem, getStoredFleet } from "@/lib/fleet";
+import { FLEET, COMPANY_INFO, EquipmentItem, getStoredFleet, fetchLiveFleet } from "@/lib/fleet";
+import { getStoredSettings } from "@/lib/settings";
 import { calculateQuote } from "@/lib/pricing";
 import { Calendar, ShieldAlert, CheckCircle, Truck, Phone, ShieldCheck, Check, Tag, PenTool } from "lucide-react";
 import ScrollReveal from "@/components/ScrollReveal";
@@ -28,6 +29,7 @@ export default function BookingSection() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [agreementId, setAgreementId] = useState("");
   const [bookedRanges, setBookedRanges] = useState<{ startDate: string; endDate: string }[]>([]);
+  const [, setSettingsTick] = useState(0);
 
   // SweetAlert-style Modal state
   const [modalConfig, setModalConfig] = useState<{
@@ -50,11 +52,19 @@ export default function BookingSection() {
     const list = getStoredFleet();
     setFleetList(list);
 
+    fetchLiveFleet().then((live) => {
+      if (live && live.length > 0) setFleetList(live);
+    });
+
     const handleSync = () => {
       setFleetList(getStoredFleet());
     };
+    const handleSettingsSync = () => {
+      setSettingsTick((t) => t + 1);
+    };
     window.addEventListener("az_fleet_updated", handleSync);
     window.addEventListener("storage", handleSync);
+    window.addEventListener("app_settings_updated", handleSettingsSync);
 
     const today = new Date();
     const tomorrow = new Date();
@@ -87,6 +97,7 @@ export default function BookingSection() {
         window.removeEventListener("select-equipment", handleCustomSelect);
         window.removeEventListener("az_fleet_updated", handleSync);
         window.removeEventListener("storage", handleSync);
+        window.removeEventListener("app_settings_updated", handleSettingsSync);
       };
     }
   }, []);
@@ -336,7 +347,14 @@ export default function BookingSection() {
               </a>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-4">
+              <Link
+                href={`/track?ref=${encodeURIComponent(agreementId)}`}
+                className="text-xs font-black text-red-600 hover:underline"
+              >
+                Track Hold &amp; Delivery Status →
+              </Link>
+              <span className="text-gray-300">•</span>
               <button
                 type="button"
                 onClick={() => setSubmitted(false)}

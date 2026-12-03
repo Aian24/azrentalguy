@@ -11,6 +11,19 @@ export default function SettingsProvider() {
     };
 
     apply();
+
+    // Hydrate live operator settings from MariaDB for all storefront visitors
+    fetch("/api/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.settings) {
+          localStorage.setItem("az_admin_app_settings", JSON.stringify(data.settings));
+          applySettingsToDOM(data.settings);
+          window.dispatchEvent(new Event("app_settings_updated"));
+        }
+      })
+      .catch(() => {});
+
     window.addEventListener("app_settings_updated", apply);
     return () => window.removeEventListener("app_settings_updated", apply);
   }, []);

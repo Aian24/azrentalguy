@@ -1,4 +1,5 @@
 import { FLEET, COMPANY_INFO, EquipmentItem, getStoredFleet } from "./fleet";
+import { getStoredSettings } from "./settings";
 
 export interface QuoteParams {
   equipmentId: string;
@@ -211,8 +212,22 @@ export function calculateAttachmentCost(
  */
 export function calculateQuote(params: QuoteParams): QuoteResult {
   const currentFleet = getStoredFleet();
+  const liveSettings = getStoredSettings();
   const equipment = currentFleet.find((m) => m.id === params.equipmentId) || currentFleet[0] || FLEET[0];
   const days = calculateRentalDays(params.startDate, params.endDate);
+
+  const flatDeliveryFee =
+    typeof liveSettings.deliveryFee === "number" ? liveSettings.deliveryFee : COMPANY_INFO.flatDeliveryFee;
+  const waiverRatePct =
+    typeof liveSettings.waiverRate === "number" ? liveSettings.waiverRate / 100 : COMPANY_INFO.damageWaiverRate;
+  const salesTaxRate =
+    typeof liveSettings.taxRate === "number" ? liveSettings.taxRate / 100 : COMPANY_INFO.taxRate;
+  const depositHoldAmount =
+    typeof liveSettings.depositAmount === "number" ? liveSettings.depositAmount : COMPANY_INFO.securityDepositHold;
+  const overtimeHourly =
+    typeof liveSettings.overtimeHourlyRate === "number"
+      ? liveSettings.overtimeHourlyRate
+      : COMPANY_INFO.overtimeHourlyRate;
 
   // 1. Optimized Base Rate
   const optimized = optimizeEquipmentRate(equipment, days);
@@ -225,20 +240,20 @@ export function calculateQuote(params: QuoteParams): QuoteResult {
     params.attachments
   );
 
-  // 3. Flat Valley Delivery ($150 unless explicitly opted out for trailer self-pickup)
+  // 3. Flat Valley Delivery (unless explicitly opted out for trailer self-pickup)
   const deliveryIncluded = params.deliveryIncluded !== false;
-  const deliveryFee = deliveryIncluded ? COMPANY_INFO.flatDeliveryFee : 0;
+  const deliveryFee = deliveryIncluded ? flatDeliveryFee : 0;
 
-  // 4. Physical Damage Waiver (Optional 10% of base rental + attachments)
+  // 4. Physical Damage Waiver (Optional percentage of base rental + attachments)
   const damageWaiverIncluded = params.damageWaiver !== false;
   const waiverEligibleSubtotal = optimized.baseCost + attachmentsCost;
   const damageWaiverCost = damageWaiverIncluded
-    ? Math.round(waiverEligibleSubtotal * COMPANY_INFO.damageWaiverRate * 100) / 100
+    ? Math.round(waiverEligibleSubtotal * waiverRatePct * 100) / 100
     : 0;
 
-  // 5. Taxable Subtotal & Arizona 8.6% Maricopa County Rental Tax
+  // 5. Taxable Subtotal & Maricopa County Rental Tax
   const taxableSubtotal = optimized.baseCost + attachmentsCost + deliveryFee + damageWaiverCost;
-  const taxRate = COMPANY_INFO.taxRate; // 0.086
+  const taxRate = salesTaxRate;
   const taxAmount = Math.round(taxableSubtotal * taxRate * 100) / 100;
 
   // 6. Grand Total
@@ -248,7 +263,7 @@ export function calculateQuote(params: QuoteParams): QuoteResult {
   const statutoryDisclosures: string[] = [
     "Delivered full of fuel; must be returned full or subject to $8.00/gallon refuel charge.",
     "Normal jobsite dust is acceptable; concrete splatter or hardened mud incurs a $150 wash fee.",
-    "$500 refundable pre-authorization card hold placed upon delivery dispatch.",
+    `$${depositHoldAmount.toLocaleString()} refundable pre-authorization card hold placed upon delivery dispatch.`,
   ];
 
   if (equipment.requiresAZ811) {
@@ -304,11 +319,11 @@ export function calculateQuote(params: QuoteParams): QuoteResult {
       taxRate,
       taxAmount,
       totalDue,
-      securityDepositHold: COMPANY_INFO.securityDepositHold,
+      securityDepositHold: depositHoldAmount,
     },
     operations: {
       includedHours: optimized.includedHours,
-      overtimeRate: equipment.overtimeRate || COMPANY_INFO.overtimeHourlyRate,
+      overtimeRate: equipment.overtimeRate || overtimeHourly,
       requiresAZ811: equipment.requiresAZ811,
       fuelPolicy: "Delivered Full • Return Full ($8/gal penalty)",
     },

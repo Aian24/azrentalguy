@@ -283,6 +283,28 @@ export function getStoredFleet(): EquipmentItem[] {
   return FLEET;
 }
 
+/**
+ * Fetches live equipment catalog, rates, photos, and statuses from MariaDB (/api/fleet),
+ * caches locally, and notifies subscribed storefront components.
+ */
+export async function fetchLiveFleet(): Promise<EquipmentItem[]> {
+  if (typeof window === "undefined") return FLEET;
+  try {
+    const res = await fetch("/api/fleet", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.fleet && Array.isArray(data.fleet) && data.fleet.length > 0) {
+        localStorage.setItem("az_admin_fleet", JSON.stringify(data.fleet));
+        window.dispatchEvent(new Event("az_fleet_updated"));
+        return data.fleet;
+      }
+    }
+  } catch {
+    // Silent fallback to local cache or defaults
+  }
+  return getStoredFleet();
+}
+
 export function saveStoredFleet(fleet: EquipmentItem[]): void {
   if (typeof window === "undefined") return;
   try {

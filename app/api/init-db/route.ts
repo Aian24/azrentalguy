@@ -81,6 +81,8 @@ export async function GET() {
         "inspection_returns",
         "customer_profiles",
         "billing_records",
+        "permit_leads",
+        "review_followups",
       ],
     });
   } catch (error: any) {

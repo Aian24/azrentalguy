@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { FLEET, COMPANY_INFO, EquipmentItem } from "@/lib/fleet";
+import { FLEET, COMPANY_INFO, EquipmentItem, getStoredFleet, fetchLiveFleet } from "@/lib/fleet";
 import { calculateQuote, QuoteCalculation } from "@/lib/pricing";
 import {
   ARIZONA_LEGAL_TERMS,
@@ -126,6 +126,57 @@ export default function DigitalAgreementView({ agreementId }: DigitalAgreementVi
     });
   };
 
+  // Hydrate live fleet + persisted booking/signature from MariaDB when visiting /agreement/[id]
+  useEffect(() => {
+    let active = true;
+
+    fetchLiveFleet().then((live) => {
+      if (!active || !live || live.length === 0) return;
+      const matched = live.find((m) => m.id === eqParam);
+      if (matched) setMachine(matched);
+    });
+
+    if (agreementId && agreementId !== "AZR-SAMPLE-01") {
+      fetch(`/api/bookings?agreementId=${encodeURIComponent(agreementId)}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!active || !data?.agreement) return;
+          const ag = data.agreement;
+          const liveList = getStoredFleet();
+          const eqMatch = liveList.find((m) => m.id === ag.equipmentId);
+          if (eqMatch && !searchParams.get("equipment")) {
+            setMachine(eqMatch);
+          }
+          if (!startParam && ag.startDate) setStartDate(String(ag.startDate).slice(0, 10));
+          if (!endParam && ag.endDate) setEndDate(String(ag.endDate).slice(0, 10));
+          if (!nameParam && ag.customerName) setFullName(ag.customerName);
+          if (ag.companyName) setCompanyName(ag.companyName);
+          if (!phoneParam && ag.phone) setPhone(ag.phone);
+          if (!emailParam && ag.email) setEmail(ag.email);
+          if (!addressParam && ag.jobsiteAddress) setJobsiteAddress(ag.jobsiteAddress);
+
+          if (ag.signatureData) {
+            setSignatureDataUrl(ag.signatureData);
+            setAuditHash(ag.auditHash || "VERIFIED-CONTRACT-RECORD");
+            setSignedTimestamp(ag.created_at || new Date().toISOString());
+            setDisclosures({
+              az811Acknowledged: true,
+              towingGvwrAcknowledged: true,
+              fuelAndCleaningAcknowledged: true,
+              operatingHoursAcknowledged: true,
+              termsAndConditionsAccepted: true,
+            });
+            setIsSigned(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [agreementId, eqParam, startParam, endParam, nameParam, phoneParam, emailParam, addressParam, searchParams]);
+
   // Default dates if empty
   useEffect(() => {
     if (!startDate || !endDate) {
@@ -139,7 +190,8 @@ export default function DigitalAgreementView({ agreementId }: DigitalAgreementVi
 
   // Sync machine if URL changes
   useEffect(() => {
-    const found = FLEET.find((m) => m.id === eqParam);
+    const live = getStoredFleet();
+    const found = live.find((m) => m.id === eqParam) || FLEET.find((m) => m.id === eqParam);
     if (found) setMachine(found);
   }, [eqParam]);
 

@@ -260,6 +260,39 @@ export async function initializeDatabase(): Promise<boolean> {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    // Maricopa County Permit Harvester Leads Table
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS permit_leads (
+        id VARCHAR(64) PRIMARY KEY,
+        permitNumber VARCHAR(64) NOT NULL,
+        issuedDate VARCHAR(32) NOT NULL,
+        contractorName VARCHAR(255) NOT NULL,
+        phone VARCHAR(64) NULL,
+        email VARCHAR(255) NULL,
+        jobsiteAddress VARCHAR(255) NOT NULL,
+        city VARCHAR(128) NOT NULL,
+        projectType VARCHAR(255) NOT NULL,
+        valuation VARCHAR(64) NULL,
+        recommendedEquipment VARCHAR(255) NOT NULL,
+        matchScore INT NOT NULL DEFAULT 90,
+        aiPitchDraft TEXT NULL,
+        status VARCHAR(64) NOT NULL DEFAULT 'new',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Post-Rental Review Follow-Up Statuses Table
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS review_followups (
+        id VARCHAR(64) PRIMARY KEY,
+        dispatchId VARCHAR(64) NULL,
+        queueStatus VARCHAR(32) NOT NULL DEFAULT 'queued',
+        sentAt VARCHAR(64) NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
     return true;
   } catch (error) {
     console.error("Database initialization error:", error);
